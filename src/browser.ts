@@ -1,7 +1,8 @@
 import './browser.css';
-import { call, preview, subscribe, webMode } from './bridge';
+import { call, nativeDesktop, preview, subscribe, webMode } from './bridge';
 import { escape, icon } from './dom';
 import { mountJevLive, type JevLiveView } from './jev-live';
+import { isWindows } from './platform';
 import { pageZoom } from './ui-size';
 import type { BrowserAttachment, BrowserBounds, BrowserElement, BrowserScreenshot, BrowserStatus, LocalServer } from './types';
 
@@ -17,6 +18,7 @@ const LINUX_NOTICE = 'Opened in your system browser. Linux cannot show pages ins
 const WEB_NOTICE = 'Opening in a new browser tab. If nothing opened, allow pop-ups for this site. The embedded browser is available in the desktop app.';
 /** The pane never embeds a page: Linux, or a browser tab (web mode), whose host's child webview is not this screen's. */
 const opensOutside = (): boolean => webMode || !embedsGuest(navigator.platform, preview);
+const usesDevicePixels = nativeDesktop && isWindows;
 /** Every `browser_*` command goes through here: a browser tab never drives the host window's embedded webview. */
 function guest<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (webMode) return Promise.resolve(undefined as T);
@@ -79,8 +81,12 @@ export async function mountBrowser(host: HTMLElement, options: Options): Promise
     if (status.picking) tell('Click an element to attach it. Press Esc to cancel.');
     else if (notice.textContent?.startsWith('Click an element')) tell('');
   }
-  // The native view is placed in window points; under interface zoom one CSS pixel is `pageZoom()` points.
-  function bounds(): BrowserBounds { const rect = viewport.getBoundingClientRect(), zoom = pageZoom(); return { x: rect.x * zoom, y: rect.y * zoom, width: rect.width * zoom, height: rect.height * zoom }; }
+  // WebView2's DPR includes both display scale and the host's actual zoom.
+  // Other native guests use window points, so they only need the interface zoom.
+  function bounds(rect = viewport.getBoundingClientRect()): BrowserBounds {
+    const scale = usesDevicePixels ? window.devicePixelRatio : pageZoom();
+    return { x: rect.x * scale, y: rect.y * scale, width: rect.width * scale, height: rect.height * scale };
+  }
   // The native window owns visibility. WebKit may mark the host document hidden
   // when its sibling guest gains focus, even though the window remains on screen.
   function obscured(rect: BrowserBounds): boolean {
@@ -98,7 +104,8 @@ export async function mountBrowser(host: HTMLElement, options: Options): Promise
   }
   function syncBounds(force = false): void {
     if (disposed || home) return;
-    const rect = bounds(), visible = !watching && !obscured(rect) && rect.width > 1 && rect.height > 1;
+    const viewportRect = viewport.getBoundingClientRect();
+    const rect = bounds(viewportRect), visible = !watching && !obscured(viewportRect) && rect.width > 1 && rect.height > 1;
     const key = JSON.stringify({ ...rect, visible });
     if (!force && key === lastBounds) return;
     // Remember attempted geometry even on failure: rendering its notice must
@@ -228,6 +235,14 @@ export async function mountBrowser(host: HTMLElement, options: Options): Promise
   overlays.observe(document.documentElement, { attributes: true, attributeFilter: ['data-native-material', 'data-theme'] });
   observeMenus();
   window.addEventListener('resize', scheduleBounds);
+  let resolution: MediaQueryList | undefined;
+  function watchResolution(): void {
+    resolution?.removeEventListener('change', watchResolution);
+    resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    resolution.addEventListener('change', watchResolution);
+    scheduleBounds();
+  }
+  if (usesDevicePixels) watchResolution();
   function restoreVisibility(): void { if (!document.hidden) syncBounds(true); }
   window.addEventListener('focus', restoreVisibility);
   document.addEventListener('visibilitychange', restoreVisibility);
@@ -247,6 +262,7 @@ export async function mountBrowser(host: HTMLElement, options: Options): Promise
       // Hide promptly even when a navigation operation has not returned yet.
       const hiding = guest('browser_bounds', { bounds: bounds(), visible: false }).catch(() => {});
       unlisten.forEach(stop => stop()); window.removeEventListener('resize', scheduleBounds);
+      resolution?.removeEventListener('change', watchResolution);
       window.removeEventListener('focus', restoreVisibility); document.removeEventListener('visibilitychange', restoreVisibility);
       host.removeEventListener('click', click); host.removeEventListener('submit', submit); host.removeEventListener('keydown', keydown);
       await Promise.all([hiding, live?.close(), enqueue(() => guest('browser_close'))]); host.replaceChildren();

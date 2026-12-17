@@ -180,7 +180,7 @@ fn allowed_url(url: &tauri::Url) -> bool {
         && url.password().is_none()
 }
 
-fn bounded(mut bounds: BrowserBounds, window: &tauri::Window) -> Result<BrowserBounds> {
+fn bounded(mut bounds: BrowserBounds, window: &tauri::Window) -> Result<tauri::Rect> {
     if ![bounds.x, bounds.y, bounds.width, bounds.height]
         .iter()
         .all(|v| v.is_finite())
@@ -191,16 +191,35 @@ fn bounded(mut bounds: BrowserBounds, window: &tauri::Window) -> Result<BrowserB
     {
         return Err("Browser bounds are invalid.".into());
     }
-    let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let size = window
         .inner_size()
-        .map_err(|e| e.to_string())?
-        .to_logical::<f64>(scale);
-    bounds.x = bounds.x.min((size.width - 1.0).max(0.0));
-    bounds.y = bounds.y.min((size.height - 1.0).max(0.0));
-    bounds.width = bounds.width.min((size.width - bounds.x).max(1.0));
-    bounds.height = bounds.height.min((size.height - bounds.y).max(1.0));
-    Ok(bounds)
+        .map_err(|e| e.to_string())?;
+    // The Windows renderer measures in physical pixels using WebView2's DPR.
+    // Other renderers send logical window points.
+    #[cfg(target_os = "windows")]
+    let (width, height) = (f64::from(size.width), f64::from(size.height));
+    #[cfg(not(target_os = "windows"))]
+    let (width, height) = {
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        let size = size.to_logical::<f64>(scale);
+        (size.width, size.height)
+    };
+    bounds.x = bounds.x.min((width - 1.0).max(0.0));
+    bounds.y = bounds.y.min((height - 1.0).max(0.0));
+    bounds.width = bounds.width.min((width - bounds.x).max(1.0));
+    bounds.height = bounds.height.min((height - bounds.y).max(1.0));
+    #[cfg(target_os = "windows")]
+    return Ok(tauri::Rect {
+        position: tauri::PhysicalPosition::new(bounds.x.round() as i32, bounds.y.round() as i32)
+            .into(),
+        size: tauri::PhysicalSize::new(bounds.width.round() as u32, bounds.height.round() as u32)
+            .into(),
+    });
+    #[cfg(not(target_os = "windows"))]
+    Ok(tauri::Rect {
+        position: tauri::LogicalPosition::new(bounds.x, bounds.y).into(),
+        size: tauri::LogicalSize::new(bounds.width, bounds.height).into(),
+    })
 }
 
 fn update(app: &tauri::AppHandle, f: impl FnOnce(&mut BrowserStatus)) {
@@ -318,7 +337,7 @@ pub async fn browser_open(
         s.loading = true;
     });
     if let Some(view) = app.get_webview(LABEL) {
-        position(&view, bounds)?;
+        view.set_bounds(bounds).map_err(|e| e.to_string())?;
         view.show().map_err(|e| e.to_string())?;
         raise(&view)?;
         view.navigate(url).map_err(|e| e.to_string())?;
@@ -365,11 +384,7 @@ pub async fn browser_open(
                 sync_status(&view, generation);
             });
         let view = window
-            .add_child(
-                builder,
-                tauri::LogicalPosition::new(bounds.x, bounds.y),
-                tauri::LogicalSize::new(bounds.width, bounds.height),
-            )
+            .add_child(builder, bounds.position, bounds.size)
             .map_err(|e| {
                 state.view_generation.fetch_add(1, Ordering::SeqCst);
                 update(&app, |s| s.loading = false);
@@ -385,14 +400,6 @@ pub async fn browser_open(
         .lock()
         .map(|s| s.clone())
         .map_err(|e| e.to_string())
-}
-
-fn position(view: &Webview, bounds: BrowserBounds) -> Result<()> {
-    view.set_bounds(tauri::Rect {
-        position: tauri::LogicalPosition::new(bounds.x, bounds.y).into(),
-        size: tauri::LogicalSize::new(bounds.width, bounds.height).into(),
-    })
-    .map_err(|e| e.to_string())
 }
 
 fn raise(view: &Webview) -> Result<()> {
@@ -427,7 +434,8 @@ pub async fn browser_bounds(
     let generation = state.view_generation.load(Ordering::SeqCst);
     if let Some(view) = app.get_webview(LABEL) {
         if visible {
-            position(&view, bounded(bounds, &caller.window())?)?;
+            view.set_bounds(bounded(bounds, &caller.window())?)
+                .map_err(|e| e.to_string())?;
             view.show().map_err(|e| e.to_string())?;
             raise(&view)?;
             sync_status(&view, generation);

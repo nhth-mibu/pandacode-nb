@@ -50,6 +50,61 @@ async function navigate(page: Page, address: string): Promise<void> {
   await expect(browserPanel(page).getByText('Browser preview · sample page', { exact: true })).toBeVisible();
 }
 
+test.describe('Windows desktop browser geometry', () => {
+  test.use({ deviceScaleFactor: 1.2 });
+
+  test('matches the pane in device pixels and hides under overlapping menus', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'platform', { value: 'Win32' });
+    });
+    await page.route('**/browser-geometry-test', route => route.fulfill({
+      contentType: 'text/html',
+      body: '<div id="host" style="position:absolute;left:600px;top:80px;width:500px"></div>',
+    }));
+    await page.route('**/src/bridge.ts*', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: `
+        export const nativeDesktop = true, preview = false, webMode = false;
+        export const subscribe = async () => () => {};
+        export async function call(command, args) {
+          window.__browserCalls ??= [];
+          const pane = document.querySelector('.browser-viewport').getBoundingClientRect().toJSON();
+          window.__browserCalls.push({ command, args, pane });
+          if (command === 'list_local_servers') return [];
+          if (command === 'browser_open') return { url: args.url, title: '', loading: false };
+        }`,
+    }));
+    await page.goto('/browser-geometry-test');
+    const pane = await page.evaluate(async () => {
+      const browserModule = '/src/browser.ts';
+      const { mountBrowser } = await import(browserModule) as typeof import('../src/browser');
+      const host = document.querySelector<HTMLElement>('#host')!;
+      host.style.height = '700px';
+      host.style.display = 'flex';
+      host.style.flexDirection = 'column';
+      const browser = await mountBrowser(host, { task: () => undefined, attach() {}, close() {} });
+      await browser.navigate('https://example.test');
+      const { x, y, width, height } = host.querySelector('.browser-viewport')!.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+    for (const command of ['browser_open', 'browser_bounds']) {
+      const call = (await commandCalls(page, command)).at(-1);
+      expect(call).toBeDefined();
+      for (const key of ['x', 'y', 'width', 'height']) {
+        expect(call.args.bounds[key]).toBeCloseTo(call.pane[key] * 1.2, 3);
+      }
+    }
+
+    await page.evaluate(({ x, y }) => {
+      const menu = document.createElement('div');
+      menu.className = 'floating-menu';
+      menu.style.cssText = `position:fixed;left:${x + 4}px;top:${y + 4}px;width:20px;height:20px`;
+      document.body.append(menu);
+    }, pane);
+    await expect.poll(async () => (await commandCalls(page, 'browser_bounds')).at(-1)?.args.visible).toBe(false);
+  });
+});
+
 test.describe('browser workspace', () => {
   test.beforeEach(async ({ page }) => {
     await installPreviewProbe(page);
