@@ -61,7 +61,8 @@ jobs:
 
   build:
     needs: source
-    if: needs.source.outputs.sha != ''
+    # A published release skips the macOS build for now; pushes and builds still run it.
+    if: needs.source.outputs.sha != '' && !(inputs.mode == 'release' && matrix.ext == 'dmg')
     strategy:
       fail-fast: false
       matrix:
@@ -188,10 +189,9 @@ jobs:
           pattern: nb-*
           merge-multiple: true
           path: assets
-      - name: Publish the three verified assets
+      - name: Publish the two verified assets
         run: |
           assets=("assets/PandaCode-NB-$VERSION-Windows-x64-Portable.exe"
-                  "assets/PandaCode-NB-$VERSION-macOS-arm64.dmg"
                   "assets/PandaCode-NB-$VERSION-Ubuntu-26.04-x64.deb")
           for asset in "${assets[@]}"; do test -s "$asset"; done
           tag="nb-v$VERSION-$GITHUB_RUN_NUMBER"
