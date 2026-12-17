@@ -1,6 +1,7 @@
 import { isImeKey } from './ime-key';
 import { BOOT_SEND_QUEUED, launchComposition, removeBootQueuedStatus, stageLaunchSendQueued, watchLaunchComposition } from './startup/launch-input';
 import { call, nativeDesktop } from './bridge';
+import './mono-font';
 
 /** Injected only into the early macOS main window. Browser and other desktop boots use the HTML field directly. */
 const nativeBootWindow = nativeDesktop && (window as Window & { __pandacodeNativeBoot?: boolean }).__pandacodeNativeBoot === true;

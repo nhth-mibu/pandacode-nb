@@ -7,6 +7,7 @@ import { normalizeProjectDisplayName, projectTitle } from './project-title';
 import { infoMark } from './tooltip';
 import { providerLogo } from './provider-logos';
 import { uiSizeControls } from './ui-size';
+import { monoFontControl, mountMonoFontControl } from './mono-font';
 import { mountReadingWidthControl, readingWidthControl } from './reading-width';
 import { modelLimits } from './model-catalog';
 import { SOLID_SURFACES_CHANGE, setSolidSurfacesEnabled, solidSurfacesEnabled } from './solid-surfaces';
@@ -206,7 +207,7 @@ function sectionHtml(id: SettingsPage, options: SettingsOptions): string {
   switch (id) {
     case 'recommended': return '<div id="recommended-settings"></div>';
     case 'voice': return '<div id="voice-settings"></div>';
-    case 'general': return `<div class="settings-group">${uiSizeControls()}${switchRow('compact-mode', 'Compact conversation', '', options.compact)}${switchRow('expand-tool-activity', 'Expand tool activity', '', options.activityExpanded)}</div>
+    case 'general': return `<div class="settings-group">${uiSizeControls()}${settingRow('Monospace font', monoFontControl(), 'Applies to chat code, diffs, and other monospace text. Either JetBrainsMono Nerd Font option can use the other installed variant before falling back to the system font.')}${switchRow('compact-mode', 'Compact conversation', '', options.compact)}${switchRow('expand-tool-activity', 'Expand tool activity', '', options.activityExpanded)}</div>
       <h3 class="settings-heading">Quick launcher</h3><div id="launcher-settings"></div><h3 class="settings-heading">Running agents widget</h3><div id="agents-dock-settings"></div><h3 class="settings-heading">Crash recovery</h3>${crashRestartSettingsHtml()}${options.projects ? '<h3 class="settings-heading">Projects</h3><div id="projects-settings" class="settings-group"></div>' : ''}`;
     case 'notifications': return notificationsSettingsHtml();
     case 'appearance': return `<div class="settings-group">
@@ -529,6 +530,7 @@ export function mountSettings(host: HTMLElement, options: SettingsOptions): Sett
       if (prewarm && warning) prewarm.addEventListener('change', () => { warning.hidden = setPrewarmEnabled(prewarm.checked); });
     }
     if (id === 'general') {
+      cleanups.push(mountMonoFontControl(panel.querySelector<HTMLSelectElement>('#mono-font')!));
       // The global shortcut belongs to the desktop app; a browser tab would only show preview data.
       if (webMode) panel.querySelector<HTMLElement>('#launcher-settings')!.innerHTML = '<div class="settings-group"><div class="setting-row"><div><strong>Quick launcher</strong><small>The global quick launcher shortcut is only available in the desktop app.</small></div></div></div>';
       else cleanups.push(mountOverlaySettings(panel.querySelector<HTMLElement>('#launcher-settings')!));

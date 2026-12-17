@@ -5,6 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { currentTheme } from './theme';
 import { textScale } from './ui-size';
 import { measureTokenPx } from './css-metrics';
+import { MONO_FONT_CHANGE } from './mono-font';
 import '@xterm/xterm/css/xterm.css';
 
 export interface TerminalContext {
@@ -158,6 +159,7 @@ export async function mountTerminal(container: HTMLElement, context: TerminalCon
   };
   refreshSize();
   window.addEventListener('pandacode-ui-scale-change', refreshSize);
+  window.addEventListener(MONO_FONT_CHANGE, refreshSize);
   const observer = new ResizeObserver(resize);
   observer.observe(surface);
   const focus = () => { if (!disposed && surface.clientWidth && surface.clientHeight) { resize(); terminal.focus(); } };
@@ -171,6 +173,7 @@ export async function mountTerminal(container: HTMLElement, context: TerminalCon
     insertButton.disabled = exited || disposed || !hasOutput;
   }, activity: () => exited || disposed ? Promise.resolve({ running: false, processNames: [], uncertain: false }) : call<TerminalActivity>('get_terminal_activity', { terminalId }), dispose: async () => {
     if (disposed) return; disposed = true;
+    window.removeEventListener(MONO_FONT_CHANGE, refreshSize);
     window.removeEventListener('pandacode-theme-change', refreshTheme); window.removeEventListener('pandacode-palette-change', refreshTheme); window.removeEventListener('pandacode-ui-scale-change', refreshSize); observer.disconnect(); cancelAnimationFrame(resizeFrame); input.dispose(); unlisten(); terminal.dispose(); frame.remove(); await call('close_terminal', { terminalId });
   } };
 }

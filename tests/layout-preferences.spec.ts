@@ -223,6 +223,65 @@ test('layout preferences offer text size controls in Settings without replacing 
   await expect(row.getByText('110%', { exact: true })).toBeVisible();
 });
 
+test('monospace font updates chat code and diffs and persists across reloads', async ({ page }) => {
+  const chooser = page.getByRole('combobox', { name: 'Monospace font' });
+  const openGeneral = async () => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'General', exact: true }).click();
+  };
+  await open(page);
+  const codeFamily = () => page.evaluate(() => {
+    const code = document.createElement('code');
+    document.body.append(code);
+    const family = getComputedStyle(code).fontFamily;
+    code.remove();
+    return family;
+  });
+  const defaultCodeFamily = await codeFamily();
+  const textFamily = () => page.locator('body').evaluate(body => getComputedStyle(body).fontFamily);
+  const defaultTextFamily = await textFamily();
+
+  await openGeneral();
+  await page.evaluate(async () => {
+    const { markdownHtml } = await import('/src/dom.ts');
+    const { mountDiffViewer } = await import('/src/diff-viewer.ts');
+    const host = document.createElement('div');
+    host.id = 'mono-font-probe';
+    const chat = document.createElement('div');
+    chat.className = 'markdown';
+    chat.innerHTML = await markdownHtml('Plain chat text.\n\n```ts\nconst before = 1;\n```');
+    const diff = document.createElement('div');
+    host.append(chat, diff);
+    document.body.append(host);
+    await mountDiffViewer(diff, {
+      path: 'font.ts',
+      patch: 'diff --git a/font.ts b/font.ts\n--- a/font.ts\n+++ b/font.ts\n@@ -1 +1 @@\n-const before = 1;\n+const after = 2;\n',
+    }).ready;
+  });
+  const probe = page.locator('#mono-font-probe');
+  const chatCode = probe.locator('.markdown pre code');
+  const diffLine = probe.locator('diffs-container [data-content] [data-line]').first();
+  await expect(chooser).toHaveValue('');
+  await expect(chatCode).toHaveCSS('font-family', defaultCodeFamily);
+  await expect(diffLine).toHaveCSS('font-family', defaultCodeFamily);
+  const mono = 'JetBrainsMono Nerd Font Mono';
+  const fallback = /^"JetBrainsMono Nerd Font Mono", "JetBrainsMono NFM", "JetBrainsMono Nerd Font", "JetBrainsMono NF",/;
+  await chooser.selectOption(mono);
+  await expect(chatCode).toHaveCSS('font-family', fallback);
+  await expect(diffLine).toHaveCSS('font-family', fallback);
+  await expect(probe.locator('.markdown p')).toHaveCSS('font-family', defaultTextFamily);
+  expect(await textFamily()).toBe(defaultTextFamily);
+
+  await open(page);
+  await expect.poll(codeFamily).toMatch(fallback);
+  await openGeneral();
+  await expect(chooser).toHaveValue(mono);
+  await chooser.selectOption({ label: 'System default' });
+  await expect.poll(codeFamily).toBe(defaultCodeFamily);
+  await open(page);
+  await expect.poll(codeFamily).toBe(defaultCodeFamily);
+});
+
 test('layout preferences leave an open model menu and its search focus stable when text grows', async ({ page }) => {
   await open(page);
   await prompt(page).fill('Do not lose this draft.');
