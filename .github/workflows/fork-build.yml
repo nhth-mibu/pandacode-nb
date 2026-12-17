@@ -1,0 +1,199 @@
+name: PandaCode NB
+on:
+  push:
+    branches: [pandacode-nhat]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Build artifacts, sync upstream, or publish a release
+        type: choice
+        options: [build, sync, release]
+        default: build
+
+permissions:
+  contents: read
+concurrency:
+  group: pandacode-nb
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: github.repository == 'nhth-mibu/pandacode-nb' && github.ref == 'refs/heads/pandacode-nhat'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      base: ${{ github.sha }}
+      sync: ${{ steps.source.outputs.sync }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Choose the source commit
+        id: source
+        env:
+          SYNC: ${{ github.event_name == 'schedule' || inputs.mode == 'sync' }}
+        run: |
+          if [[ "$SYNC" == true ]]; then
+            git fetch --no-tags https://github.com/aicodeking/pandacode.git refs/heads/main
+            if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+              echo 'Upstream is already included.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              merge --no-edit FETCH_HEAD
+            git bundle create "$RUNNER_TEMP/upstream.bundle" HEAD "^$GITHUB_SHA"
+            echo 'sync=true' >> "$GITHUB_OUTPUT"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' src-tauri/tauri.conf.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.source.outputs.sync == 'true'
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}/upstream.bundle
+          retention-days: 7
+          if-no-files-found: error
+
+  build:
+    needs: source
+    if: needs.source.outputs.sha != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025-vs2026, triple: x86_64-pc-windows-msvc, asset: Windows-x64-Portable, ext: exe }
+          - { os: macos-15, triple: aarch64-apple-darwin, asset: macOS-arm64, ext: dmg }
+          - { os: ubuntu-26.04, triple: x86_64-unknown-linux-gnu, asset: Ubuntu-26.04-x64, ext: deb }
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
+      VERSION: ${{ needs.source.outputs.version }}
+      ASSET: PandaCode-NB-${{ needs.source.outputs.version }}-${{ matrix.asset }}.${{ matrix.ext }}
+      TARGET: ${{ matrix.triple }}
+      FORMAT: ${{ matrix.ext }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+      TRANSCRIBE_CMAKE_ARGS: ${{ matrix.ext != 'dmg' && '-DTRANSCRIBE_X86_CONSERVATIVE=ON -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_F16C=ON' || '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.source.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.source.outputs.sync == 'true'
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}
+      - name: Check out the selected commit
+        shell: bash
+        run: |
+          if [[ "$SOURCE_SHA" != "$(git rev-parse HEAD)" ]]; then
+            git fetch "$RUNNER_TEMP/upstream.bundle" HEAD
+            git checkout --detach "$SOURCE_SHA"
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install Ubuntu build and Wayland dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxdo-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf weston dbus-x11
+      - run: rustup target add ${{ matrix.triple }}
+      - run: npm ci
+      - name: Build and collect the release asset
+        shell: pwsh
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: |
+          $config = Join-Path $env:RUNNER_TEMP 'fork-tauri.json'
+          # Fork releases are installed manually and must not download official updates.
+          '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"endpoints":[]}}}' | Set-Content -LiteralPath $config -Encoding utf8
+          $bundleArgs = if ($env:FORMAT -eq 'exe') { @('--no-bundle') } else { @('--bundles', $env:FORMAT) }
+          npm exec -- tauri build --config $config --target $env:TARGET @bundleArgs -- --profile fast-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $targetDir = Join-Path $env:CARGO_TARGET_DIR "$env:TARGET/fast-release"
+          $package = if ($env:FORMAT -eq 'exe') {
+            Get-Item -LiteralPath (Join-Path $targetDir 'pandacode.exe')
+          } else {
+            Get-ChildItem -LiteralPath (Join-Path $targetDir "bundle/$env:FORMAT") -File -Filter "*.$env:FORMAT"
+          }
+          if (@($package).Count -ne 1 -or $package.Length -le 0) { throw 'Expected one nonempty release asset.' }
+          [IO.Directory]::CreateDirectory((Join-Path $PWD 'fork-assets')) | Out-Null
+          Copy-Item -LiteralPath $package.FullName -Destination "fork-assets/$env:ASSET"
+      - name: Verify the Windows portable executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (& ".\fork-assets\$env:ASSET" --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -ne "pandacode $env:VERSION") { throw "Unexpected version: $version" }
+      - name: Verify the macOS disk image
+        if: runner.os == 'macOS'
+        run: hdiutil verify "fork-assets/$ASSET" -quiet
+      - name: Verify the Ubuntu package starts under Wayland
+        if: runner.os == 'Linux'
+        run: bash scripts/release/fork-wayland-smoke.sh "fork-assets/$ASSET"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nb-${{ matrix.asset }}
+          path: fork-assets/${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 14
+
+  promote-upstream:
+    needs: [source, build]
+    if: needs.source.outputs.sync == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.source.outputs.base }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}
+      - name: Fast-forward the working branch to the verified merge
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          git fetch "$RUNNER_TEMP/upstream.bundle" HEAD
+          git merge-base --is-ancestor "$GITHUB_SHA" "$SOURCE_SHA"
+          git push origin "$SOURCE_SHA:refs/heads/pandacode-nhat"
+
+  release:
+    needs: [source, build]
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: nb-*
+          merge-multiple: true
+          path: assets
+      - name: Publish the three verified assets
+        run: |
+          assets=("assets/PandaCode-NB-$VERSION-Windows-x64-Portable.exe"
+                  "assets/PandaCode-NB-$VERSION-macOS-arm64.dmg"
+                  "assets/PandaCode-NB-$VERSION-Ubuntu-26.04-x64.deb")
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          tag="nb-v$VERSION-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --title "PandaCode NB $VERSION (build $GITHUB_RUN_NUMBER)" \
+            --notes "Based on [PandaCode](https://github.com/aicodeking/pandacode). Built from commit $SOURCE_SHA."
