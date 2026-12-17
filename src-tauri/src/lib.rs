@@ -11095,6 +11095,19 @@ pub fn run() {
         // Updates come only from GitHub Releases, verified against the public key in tauri.conf.json.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // The workspace window reopens at its last size, position and maximized state. The
+        // utility windows (launcher, menu bar popover, dock) place themselves, and visibility
+        // is left out so a window that starts hidden stays hidden.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .with_filter(|label| label == "main")
+                .build(),
+        )
         .on_page_load(|webview, payload| {
             if webview.label() == "main" {
                 boot_mark(match payload.event() { tauri::webview::PageLoadEvent::Started => "page-started", tauri::webview::PageLoadEvent::Finished => "page-finished" });

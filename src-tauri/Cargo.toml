@@ -65,6 +65,7 @@ cpal = "0.17"
 # On-device dictation (src/voice/local): 16 kHz resampling and the free-space check before downloads.
 rubato = "5"
 fs4 = "1.1"
+tauri-plugin-window-state = "2"
 
 # Panda Router's ONNX profiler (static ONNX Runtime) only where a prebuilt runtime links and runs on
 # baseline hardware: none exists for Intel macOS, the x86_64 Linux one needs glibc 2.38 (releases build
