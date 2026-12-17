@@ -118,7 +118,8 @@ jobs:
           # Fork releases are installed manually and must not download official updates.
           '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"endpoints":[]}}}' | Set-Content -LiteralPath $config -Encoding utf8
           $bundleArgs = if ($env:FORMAT -eq 'exe') { @('--no-bundle') } else { @('--bundles', $env:FORMAT) }
-          npm exec -- tauri build --config $config --target $env:TARGET @bundleArgs -- --profile fast-release
+          $tauriArgs = @('build', '--config', $config, '--target', $env:TARGET) + $bundleArgs + @('--', '--profile', 'fast-release')
+          node node_modules/@tauri-apps/cli/tauri.js @tauriArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $targetDir = Join-Path $env:CARGO_TARGET_DIR "$env:TARGET/fast-release"
           $package = if ($env:FORMAT -eq 'exe') {
