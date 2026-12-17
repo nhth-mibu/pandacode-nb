@@ -197,4 +197,4 @@ jobs:
           tag="nb-v$VERSION-$GITHUB_RUN_NUMBER"
           gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "PandaCode NB $VERSION (build $GITHUB_RUN_NUMBER)" \
-            --notes "Based on [PandaCode](https://github.com/aicodeking/pandacode). Built from commit $SOURCE_SHA."
+            --notes "This is a fork of PandaCode. Credit to aicodeking and the PandaCode contributors. [Original PandaCode repository](https://github.com/aicodeking/pandacode). Built from commit $SOURCE_SHA."

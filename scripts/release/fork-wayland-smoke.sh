@@ -27,7 +27,7 @@ fi
 
 status=0
 GDK_BACKEND=wayland WAYLAND_DEBUG=client dbus-run-session -- timeout 25s "$app" > "$scratch/app.log" 2>&1 || status=$?
-if [[ "$status" != 124 ]] || ! grep -Eq 'xdg_surface@[0-9]+\.get_toplevel' "$scratch/app.log"; then
+if [[ "$status" != 124 ]] || ! grep -Eq 'xdg_surface[@#][0-9]+\.get_toplevel' "$scratch/app.log"; then
   echo 'PandaCode did not open a Wayland window and stay running for the startup check.' >&2
   tail -n 100 "$scratch/app.log" >&2
   exit 1
