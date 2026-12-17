@@ -3,6 +3,7 @@
 import './office-viewer.css';
 import { escape } from './dom';
 import { checkUnzippedSize } from './zip-limit';
+import { openPdf } from './pdf';
 
 export type OfficeKind = 'pdf' | 'docx' | 'sheet' | 'image';
 /** Spreadsheets show this many rows per sheet; the rest are counted, not drawn. */
@@ -33,11 +34,9 @@ export async function renderOffice(host: HTMLElement, kind: OfficeKind, bytes: A
 }
 
 async function renderPdf(viewer: HTMLElement, bytes: ArrayBuffer): Promise<() => void> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs', import.meta.url).href;
   // pdf.js hands the buffer to its worker, so it gets a copy and the tab keeps the original.
   // No annotation layer is drawn, so links and scripts in the PDF stay inert.
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes.slice(0)), enableXfa: false });
+  const task = await openPdf(new Uint8Array(bytes.slice(0)));
   const doc = await task.promise;
   const first = (await doc.getPage(1)).getViewport({ scale: 1 });
   const count = Math.min(doc.numPages, PDF_PAGES);

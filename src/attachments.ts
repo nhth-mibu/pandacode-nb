@@ -60,13 +60,11 @@ export const MAX_IMAGES = 4;
 const MAX_DOCUMENTS = 5;
 const MAX_FOLDERS = 3;
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
+const isPdfPath = (path: string): boolean => /\.pdf$/i.test(path);
+const isPdfFile = (file: File): boolean => file.type === 'application/pdf' || isPdfPath(file.name);
 // AppKit decodes these natively, so macOS imports them as images instead of documents.
 const MAC_EXTRA_IMAGE_EXTENSIONS = /\.(heic|heif|tiff?|gif|bmp|avif)$/i;
 const isImagePath = (path: string): boolean => IMAGE_EXTENSIONS.test(path) || (isMac && MAC_EXTRA_IMAGE_EXTENSIONS.test(path));
-const MAX_INLINE_TEXT = 32768;
-// Decoded text with more U+FFFD than this share of its characters is binary, even without a NUL.
-const MAX_REPLACEMENT_SHARE = 0.01;
-const isBinaryText = (text: string): boolean => text.includes('\0') || (text.match(/\uFFFD/g)?.length ?? 0) > text.length * MAX_REPLACEMENT_SHARE;
 /** The composer refused the attachment (task blocked, cap reached, already attached, images
  * unsupported). Its message is the real reason, so it is reported, never swapped for a name. */
 class AttachRefused extends Error {}
@@ -292,7 +290,8 @@ export function mountPromptAttachments(host: AttachmentsHost) {
   }
 
   async function addDocument(work: AttachmentImport, path: string): Promise<void> {
-    const document = await call<Omit<PromptDocument, 'kind' | 'id'>>('read_document', { path });
+    const { readDocumentPath } = await import('./attachment-document');
+    const document = await readDocumentPath(path, nativeDesktop && isPdfPath(path));
     await add(work, { kind: 'document', id: id(), ...document });
   }
 
@@ -345,7 +344,7 @@ export function mountPromptAttachments(host: AttachmentsHost) {
         attached.push(baseName(path));
       } catch (error) {
         // Refusals (cap, blocked task, duplicate, images unsupported) keep their real message.
-        if (dropped && !(error instanceof AttachRefused)) failed.push({ path, error }); else if (error instanceof AttachDuplicate) duplicate(work, error); else fail(work, error);
+        if (dropped && !(nativeDesktop && isPdfPath(path)) && !(error instanceof AttachRefused)) failed.push({ path, error }); else if (error instanceof AttachDuplicate) duplicate(work, error); else fail(work, error);
       } finally { work.slots.shift(); }
     }
     if (attached.length && !quiet(work)) host.notify(attached.length === 1 ? `Attached ${attached[0]}` : `Attached ${attached.length} items`);
@@ -360,7 +359,7 @@ export function mountPromptAttachments(host: AttachmentsHost) {
     await track(taskId, work => attachPathsFor(work, paths, hint, dropped));
   }
 
-  const fileKind = (file: File): AttachmentKind => file.type.startsWith('image/') || IMAGE_EXTENSIONS.test(file.name) ? 'image' : 'document';
+  const fileKind = (file: File): AttachmentKind => !isPdfFile(file) && (file.type.startsWith('image/') || IMAGE_EXTENSIONS.test(file.name)) ? 'image' : 'document';
 
   /** Browser drops and pastes deliver File objects rather than paths. */
   async function attachFilesFor(work: AttachmentImport, files: File[], origin: 'paste' | 'drop'): Promise<void> {
@@ -368,7 +367,7 @@ export function mountPromptAttachments(host: AttachmentsHost) {
     const attached: string[] = [];
     const failed: { file: File; error: unknown }[] = [];
     // Only these can fail into the prompt as a name; see the catch below.
-    const insertable = (file: File): boolean => (origin === 'drop' || fileKind(file) !== 'image') && Boolean(file.name);
+    const insertable = (file: File): boolean => !isPdfFile(file) && (origin === 'drop' || fileKind(file) !== 'image') && Boolean(file.name);
     for (const [index, file] of files.entries()) {
       // Hold refusals back while a name is waiting to go in, or this or a later file still might.
       work.holdRefusals = failed.length > 0 || files.slice(index).some(insertable);
@@ -378,11 +377,8 @@ export function mountPromptAttachments(host: AttachmentsHost) {
           const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error('Could not read the image.')); reader.onload = () => resolve(String(reader.result)); reader.readAsDataURL(file); });
           await addImage(work, { dataUrl, name: file.name || (origin === 'paste' ? 'Pasted image.png' : 'Image.png'), origin });
         } else {
-          // Browser File objects carry no path, so only text can be read here. Read a bounded
-          // prefix (a UTF-8 char is at most 4 bytes), never the whole file: a pasted video can be GBs.
-          const text = (await file.slice(0, (MAX_INLINE_TEXT + 1) * 4).text()).slice(0, MAX_INLINE_TEXT + 1);
-          if (!text.trim() || isBinaryText(text)) throw new Error(`${file.name} is not a text document. Attach it with the picker instead.`);
-          await add(work, { kind: 'document', id: id(), path: file.name, name: file.name, size: file.size, text: text.slice(0, MAX_INLINE_TEXT), truncated: text.length > MAX_INLINE_TEXT, method: 'text' });
+          const { readDocumentFile } = await import('./attachment-document');
+          await add(work, { kind: 'document', id: id(), ...await readDocumentFile(file, isPdfFile(file)) });
         }
         attached.push(file.name);
       } catch (error) {
@@ -516,16 +512,16 @@ export function mountPromptAttachments(host: AttachmentsHost) {
     contextFor,
     imageIds: (attachments: PromptAttachment[]) => attachments.filter((a): a is PromptImage => a.kind === 'image' && !a.missing).map(a => a.id),
     images: (taskId: string) => list(taskId).filter((a): a is PromptImage => a.kind === 'image').length,
-    /** A paste holding an image attaches every pasted file: images as images, text files as
-     * documents, and anything unreadable (binaries, folders) goes into the prompt by name. */
+    /** A paste holding an image or PDF attaches every pasted file. Unsupported files and
+     * folders go into the prompt by name. */
     handlePaste(event: ClipboardEvent): boolean {
       const data = event.clipboardData;
       const allFiles = [...(data?.files ?? [])];
-      const files = allFiles.filter(file => file.type.startsWith('image/'));
+      const hasAttachment = allFiles.some(file => file.type.startsWith('image/') || isPdfFile(file));
       const taskId = host.taskId();
       // Compare against every pasted file, so a mixed file-manager copy's filename list still matches.
-      if (files.length && pasteHasNonFilenameText(data, allFiles)) return false;
-      if (files.length && taskId) {
+      if (hasAttachment && pasteHasNonFilenameText(data, allFiles)) return false;
+      if (hasAttachment && taskId) {
         event.preventDefault();
         attachFiles(allFiles, 'paste').catch(host.report);
         return true;

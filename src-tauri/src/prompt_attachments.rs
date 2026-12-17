@@ -756,6 +756,14 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
+pub fn read_prompt_pdf(path: &Path) -> Result<Vec<u8>, String> {
+    if extension(path) != "pdf" {
+        return Err("Choose a PDF file.".into());
+    }
+    let (file, _) = checked_file(path, MAX_DOCUMENT_BYTES, "PDF")?;
+    read_bounded(file, MAX_DOCUMENT_BYTES as usize)
+}
+
 /// Decode the string literal that `mdimport -d3` prints for `kMDItemTextContent`:
 /// C-style escapes plus `\Uxxxx` code units (surrogate pairs for astral characters).
 pub(crate) fn spotlight_text(dump: &str) -> Option<String> {
@@ -1175,6 +1183,20 @@ mod tests {
         let base64 = clipboard_png(4000, 10, vec![200; 4000 * 10 * 4]).unwrap().unwrap();
         let (image, _) = decode(&STANDARD.decode(base64).unwrap()).unwrap();
         assert_eq!(image.width(), MAX_IMAGE_EDGE);
+    }
+
+    #[test]
+    fn prompt_pdf_read_accepts_an_absolute_pdf_and_checks_the_file_limit() {
+        let dir = temp_dir("prompt-pdf");
+        let pdf = dir.join("brief.PDF");
+        let sample = include_bytes!("../../tests/fixtures/sample.pdf");
+        std::fs::write(&pdf, sample).unwrap();
+        assert_eq!(read_prompt_pdf(&pdf).unwrap(), sample);
+        assert!(read_prompt_pdf(Path::new("relative.pdf")).is_err());
+        assert!(read_prompt_pdf(&dir.join("brief.txt")).is_err());
+        File::options().write(true).open(&pdf).unwrap().set_len(MAX_DOCUMENT_BYTES + 1).unwrap();
+        assert!(read_prompt_pdf(&pdf).unwrap_err().contains("larger than 64 MB"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn temp_dir(label: &str) -> PathBuf {

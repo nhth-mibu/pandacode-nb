@@ -7345,6 +7345,13 @@ async fn read_document(path: String) -> Result<prompt_attachments::DocumentText>
     blocking(move || prompt_attachments::read_document(std::path::Path::new(&path))).await
 }
 
+#[tauri::command]
+async fn read_prompt_pdf(path: String) -> Result<tauri::ipc::Response> {
+    blocking(move || prompt_attachments::read_prompt_pdf(std::path::Path::new(&path)))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
 /// Synchronous on purpose: AppKit's drag pasteboard is read on the main thread.
 #[tauri::command]
 fn dragged_file_paths() -> Vec<String> {
@@ -10856,6 +10863,7 @@ pub(crate) fn main_invoke_handler(invoke: tauri::ipc::Invoke<tauri::Wry>) -> boo
         open_third_party_notices,
         open_workspace_file,
         read_document,
+        read_prompt_pdf,
         dragged_file_paths,
         describe_folder,
         list_files,

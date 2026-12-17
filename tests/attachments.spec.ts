@@ -199,6 +199,44 @@ test('dropping files on the window attaches images and text documents', async ({
   await expect(page.locator('#composer-area')).not.toHaveClass(/drop-active/);
 });
 
+for (const origin of ['paste', 'drop'] as const) {
+  test(`a PDF ${origin} sends text from both pages as document context`, async ({ page }) => {
+    await probe(page);
+    await prompt(page).fill('Summarize the report.');
+    await page.evaluate(async origin => {
+      const response = await fetch('/tests/fixtures/sample.pdf');
+      const data = new DataTransfer();
+      // Only the pasted file has a MIME type. A dropped .PDF still works by extension.
+      data.items.add(new File([await response.arrayBuffer()], 'Quarterly.PDF', { type: origin === 'paste' ? 'application/pdf' : '' }));
+      if (origin === 'paste') {
+        document.querySelector('#prompt')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      } else {
+        document.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+      }
+    }, origin);
+    await expect(chips(page)).toHaveCount(1, { timeout: 10_000 });
+    await expect(chips(page).first()).toContainText('Quarterly.PDF');
+    await prompt(page).press('Enter');
+    await expect.poll(() => calls(page, 'send_message')).toHaveLength(1);
+    const sent = (await calls(page, 'send_message'))[0].args;
+    expect(sent.text).toContain('Document context: Quarterly.PDF');
+    expect(sent.text).toMatch(/Quarterly report\s+Page two/);
+  });
+}
+
+test('pasting a damaged PDF reports an import error without inserting a filename', async ({ page }) => {
+  await probe(page);
+  await prompt(page).fill('Review the report.');
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(['%PDF-1.7\n'], 'broken.pdf', { type: 'application/pdf' }));
+    document.querySelector('#prompt')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator('#toast')).toContainText('Could not read this PDF', { timeout: 10_000 });
+  await expect(prompt(page)).toHaveValue('Review the report.');
+  await expect(chips(page)).toHaveCount(0);
+});
+
 test('sending carries image ids and folds documents and folders into context blocks', async ({ page }) => {
   await probe(page);
   await attachButton(page).click();
@@ -448,7 +486,7 @@ test('Enter during a mixed paste sends the inserted file name with the message, 
   await page.evaluate(base64 => {
     const data = new DataTransfer();
     data.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'shot.png', { type: 'image/png' }));
-    data.items.add(new File(['%PDF\0binary'], 'report.pdf', { type: 'application/pdf' }));
+    data.items.add(new File(['data\0binary'], 'report.bin', { type: 'application/octet-stream' }));
     document.querySelector('#prompt')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   }, PNG);
   await expect.poll(() => page.evaluate(() => typeof (window as any).__releaseImport)).toBe('function');
@@ -457,7 +495,7 @@ test('Enter during a mixed paste sends the inserted file name with the message, 
   await page.evaluate(() => (window as any).__releaseImport());
   await expect.poll(() => calls(page, 'send_message')).toHaveLength(1);
   const sent = (await calls(page, 'send_message'))[0].args;
-  expect(sent.text).toMatch(/^Review these\. report\.pdf \(pasted file, content not attached\)\n/);
+  expect(sent.text).toMatch(/^Review these\. report\.bin \(pasted file, content not attached\)\n/);
   expect(sent.imageIds).toHaveLength(1);
   await expect(prompt(page)).toHaveValue('');
 });
@@ -471,8 +509,8 @@ async function pasteFiles(page: Page, files: { name: string; type: string; text?
     document.querySelector('#prompt')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   }, [PNG, files] as const);
 }
-const MIXED = [{ name: 'shot.png', type: 'image/png' }, { name: 'report.pdf', type: 'application/pdf', text: '%PDF\0binary' }];
-const NAME = 'report.pdf (pasted file, content not attached)';
+const MIXED = [{ name: 'shot.png', type: 'image/png' }, { name: 'report.bin', type: 'application/octet-stream', text: 'data\0binary' }];
+const NAME = 'report.bin (pasted file, content not attached)';
 async function enterThenRelease(page: Page, between?: () => Promise<void>): Promise<void> {
   await expect.poll(() => page.evaluate(() => typeof (window as any).__releaseImport)).toBe('function');
   await page.locator('#prompt').focus();
@@ -594,8 +632,8 @@ test('a thread switch while a mixed paste settles keeps the file name once in th
     await page.locator('.task-item[data-id="session-2"]').click();
     await expect(page.locator('.task-item.selected')).toHaveAttribute('data-id', 'session-2');
   });
-  await expect.poll(() => storedDraft(page, 'pandacode.draft:session-1')).toContain('report.pdf (pasted file');
-  await expect(prompt(page)).not.toHaveValue(/report\.pdf/);
+  await expect.poll(() => storedDraft(page, 'pandacode.draft:session-1')).toContain('report.bin (pasted file');
+  await expect(prompt(page)).not.toHaveValue(/report\.bin/);
   await page.locator('.task-item[data-id="session-1"]').click();
   await expect(prompt(page)).toHaveValue(/Review these\./);
   expect(count(await prompt(page).inputValue(), NAME)).toBe(1);
@@ -625,7 +663,7 @@ test('a file name inserted with the caret mid-draft goes after the text, never i
   await page.keyboard.press('Enter');
   await page.evaluate(() => (window as any).__releaseImport());
   await expect.poll(() => calls(page, 'send_message')).toHaveLength(1);
-  expect((await calls(page, 'send_message'))[0].args.text).toMatch(/^Review these\. report\.pdf \(pasted file, content not attached\)\n/);
+  expect((await calls(page, 'send_message'))[0].args.text).toMatch(/^Review these\. report\.bin \(pasted file, content not attached\)\n/);
 });
 
 test('an import that failed before Enter while its batch still runs says Message not sent on every Enter', async ({ page }) => {
@@ -705,9 +743,9 @@ test('without a waiting send one toast leads with the refusal and still names th
   });
   await pasteFiles(page, [{ name: 'extra.png', type: 'image/png' }, MIXED[1]]);
   await expect.poll(() => prompt(page).inputValue()).toContain(NAME);
-  await expect(page.locator('#toast')).toContainText('Attach up to 4 images per message, including browser screenshots. Inserted name for report.pdf.');
+  await expect(page.locator('#toast')).toContainText('Attach up to 4 images per message, including browser screenshots. Inserted name for report.bin.');
   await expect(chips(page)).toHaveCount(4);
-  expect(await page.evaluate(() => (window as any).__toastTexts)).toEqual(['Attach up to 4 images per message, including browser screenshots. Inserted name for report.pdf.']);
+  expect(await page.evaluate(() => (window as any).__toastTexts)).toEqual(['Attach up to 4 images per message, including browser screenshots. Inserted name for report.bin.']);
 });
 
 test('/wake during a mixed paste while the agent runs leaves only the file name in the composer', async ({ page }) => {

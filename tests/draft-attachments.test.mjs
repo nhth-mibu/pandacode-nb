@@ -224,15 +224,33 @@ test('a mixed Finder copy attaches images, folders and documents (folders first 
 });
 
 const IMPORT_CALL = 'async (cmd, args) => cmd === "import_prompt_image" ? { id: "img1", name: args.name, width: 1, height: 1, thumbnail: "" } : undefined';
-/** Bundles src/attachments.ts with the app-shell imports stubbed, so only its logic runs under Node. */
-async function loadPasteModule({ call = IMPORT_CALL, isMac = false } = {}) {
+test('desktop picker and native drop read PDF bytes using the native command', async () => {
+  const { mountPromptAttachments } = await loadPasteModule({ nativeDesktop: true, call: `async (cmd) => {
+    if (cmd === "describe_folder") throw new Error("This is not a folder.");
+    if (cmd === "read_prompt_pdf") return Uint8Array.of(42).buffer;
+    throw new Error("Unexpected command " + cmd);
+  }` });
+  const errors = [];
+  const attachments = mountPromptAttachments({ taskId: () => 't1', report(error) { errors.push(error); }, blocked: () => '', otherImages: () => 0, rerender() {}, notify() {} });
+  await attachments.attachPaths(['C:\\Reports\\Picked.PDF'], 'files', false);
+  await attachments.attachPaths(['C:\\Reports\\Dropped.pdf'], 'unknown', true);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(attachments.list('t1').map(({ name, text, size, method }) => ({ name, text, size, method })), [
+    { name: 'Picked.PDF', text: 'PDF byte 42 (limit 32768)', size: 1, method: 'pdf' },
+    { name: 'Dropped.pdf', text: 'PDF byte 42 (limit 32768)', size: 1, method: 'pdf' },
+  ]);
+});
+
+/** Bundles src/attachments.ts with its desktop and browser dependencies stubbed. */
+async function loadPasteModule({ call = IMPORT_CALL, isMac = false, nativeDesktop = false } = {}) {
   const { build } = await import('esbuild');
   const { outputFiles: [bundle] } = await build({
     entryPoints: ['src/attachments.ts'], bundle: true, write: false, format: 'esm', loader: { '.css': 'empty' },
     plugins: [{ name: 'stub-shell', setup(b) {
-      b.onResolve({ filter: /^\.\/(bridge|dom|platform)$/ }, args => ({ path: args.path, namespace: 'stub' }));
+      b.onResolve({ filter: /^\.\/(bridge|dom|platform|pdf)$/ }, args => ({ path: args.path, namespace: 'stub' }));
       b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ loader: 'js', contents:
-        `export const call = ${call}, chooseAttachmentFolder = call, chooseAttachments = call, nativeDesktop = false, preview = false, webMode = false, escape = s => s, icon = () => "", isMac = ${isMac};` }));
+        `export const call = ${call}, chooseAttachmentFolder = call, chooseAttachments = call, nativeDesktop = ${nativeDesktop}, preview = false, webMode = false, escape = s => s, icon = () => "", isMac = ${isMac};
+        export const extractPdfText = async (bytes, limit) => ({ text: "PDF byte " + bytes[0] + " (limit " + limit + ")", truncated: false });` }));
     } }],
   });
   return import(`data:text/javascript;base64,${Buffer.from(bundle.contents).toString('base64')}`);
@@ -252,13 +270,13 @@ test('a pasted binary or folder beside an image goes into the prompt by name, wi
     const errors = [], inserted = [];
     const attachments = mountPromptAttachments({ taskId: () => 't1', report(error) { errors.push(error); }, blocked: () => '', otherImages: () => 0, rerender() {}, notify() {}, insertText: (_taskId, text) => { inserted.push(text); return true; } });
     const folder = { name: 'project', type: '', size: 0, text: () => Promise.reject(new DOMException('A requested file or directory could not be found', 'NotFoundError')), slice() { return { text: () => Promise.reject(new DOMException('A requested file or directory could not be found', 'NotFoundError')) }; } };
-    const files = [new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' }), new File(['%PDF\0binary'], 'report.pdf', { type: 'application/pdf' }), folder];
-    assert.equal(attachments.handlePaste(pasteEvent(files, 'shot.png\nreport.pdf\nproject')), true);
+    const files = [new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' }), new File(['data\0binary'], 'report.bin', { type: 'application/octet-stream' }), folder];
+    assert.equal(attachments.handlePaste(pasteEvent(files, 'shot.png\nreport.bin\nproject')), true);
     await attachments.capturePending('t1');
     assert.deepEqual(errors, []);
     assert.deepEqual(attachments.list('t1').map(a => [a.kind, a.name]), [['image', 'shot.png']]);
     assert.equal(inserted.length, 1);
-    assert.equal(inserted[0], 'report.pdf (pasted file, content not attached)\nproject (pasted file, content not attached)');
+    assert.equal(inserted[0], 'report.bin (pasted file, content not attached)\nproject (pasted file, content not attached)');
   });
 });
 
@@ -336,13 +354,13 @@ test('Enter before a pasted binary settles still sends once its name is inserted
   await withImageReader(async () => {
     const errors = [], inserted = [];
     const attachments = mountPromptAttachments({ taskId: () => 't1', report(error) { errors.push(error); }, blocked: () => '', otherImages: () => 0, rerender() {}, notify() {}, insertText: (_taskId, text) => { inserted.push(text); return true; } });
-    attachments.handlePaste(pasteEvent([pngFile(), new File(['%PDF\0binary'], 'report.pdf', { type: 'application/pdf' })], ''));
+    attachments.handlePaste(pasteEvent([pngFile(), new File(['data\0binary'], 'report.bin', { type: 'application/octet-stream' })], ''));
     const captured = attachments.capturePending('t1');
     assert.ok(captured, 'the import is still pending when Enter is pressed');
     const result = await captured;
     assert.equal(result.ok, true);
     assert.deepEqual(errors, []);
-    assert.deepEqual(inserted, ['report.pdf (pasted file, content not attached)']);
+    assert.deepEqual(inserted, ['report.bin (pasted file, content not attached)']);
   });
 });
 
@@ -353,12 +371,12 @@ test('a pasted binary that decodes to replacement characters is not attached as 
     const attachments = mountPromptAttachments({ taskId: () => 't1', report(error) { errors.push(error); }, blocked: () => '', otherImages: () => 0, rerender() {}, notify() {}, insertText: (_taskId, text) => { inserted.push(text); return true; } });
     const bytes = new Uint8Array(400).map((_, index) => [0xff, 0xfe, 0xc3, 0x28][index % 4]);
     assert.ok(!bytes.includes(0), 'no NUL byte');
-    attachments.handlePaste(pasteEvent([pngFile(), new File([bytes], 'x.pdf', { type: 'application/pdf' })], ''));
+    attachments.handlePaste(pasteEvent([pngFile(), new File([bytes], 'x.bin', { type: 'application/octet-stream' })], ''));
     const result = await attachments.capturePending('t1');
     assert.equal(result.ok, true);
     assert.deepEqual(errors, []);
     assert.deepEqual(attachments.list('t1').map(a => a.kind), ['image']);
-    assert.deepEqual(inserted, ['x.pdf (pasted file, content not attached)']);
+    assert.deepEqual(inserted, ['x.bin (pasted file, content not attached)']);
   });
 });
 
@@ -428,7 +446,7 @@ test('a fallback name says whether a waiting send captured its import', async ()
   await withImageReader(async () => {
     const flags = [];
     const attachments = mountPromptAttachments({ taskId: () => 't1', report() {}, blocked: () => '', otherImages: () => 0, rerender() {}, notify() {}, insertText: (taskId, _text, captured) => { flags.push([taskId, captured]); return true; } });
-    const binary = () => new File(['%PDF\0binary'], 'report.pdf', { type: 'application/pdf' });
+    const binary = () => new File(['data\0binary'], 'report.bin', { type: 'application/octet-stream' });
     attachments.handlePaste(pasteEvent([pngFile(), binary()], ''));
     await attachments.capturePending('t1');
     await attachments.attachFiles([binary()], 'drop');
