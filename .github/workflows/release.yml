@@ -77,7 +77,7 @@ jobs:
               exit 1
               ;;
           esac
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Read and check the version
         id: version
         run: |
@@ -139,8 +139,8 @@ jobs:
             echo "::error::Official macOS builds require APPLE_CERTIFICATE and APPLE_SIGNING_IDENTITY."
             exit 1
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: '22', cache: npm }
       # Pin the stable toolchain verified green in CI so a new Rust release cannot break a release mid-flight.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
@@ -179,7 +179,7 @@ jobs:
         if: runner.os != 'macOS'
         timeout-minutes: 4
         run: node scripts/release/ci-startup-smoke.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: pandacode-${{ needs.prepare.outputs.version }}-${{ matrix.target }}
           path: release/${{ needs.prepare.outputs.version }}/
@@ -198,8 +198,8 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: '22', cache: npm, cache-dependency-path: relay/package-lock.json }
       - name: Test and bundle
         working-directory: relay
@@ -215,7 +215,7 @@ jobs:
           cd relay-asset
           sha256sum "pandaos-relay-$VERSION.mjs" > "pandaos-relay-$VERSION.mjs.sha256"
           cat "pandaos-relay-$VERSION.mjs.sha256" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: pandaos-relay-${{ needs.prepare.outputs.version }}
           path: relay-asset/
@@ -236,8 +236,8 @@ jobs:
       GRYPE_VERSION: '0.121.0'
       GRYPE_SHA256: 64e07133d3486115de647a66581461dccf5c732748a0a3119077395565f15519
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: assets
           pattern: pandacode-${{ needs.prepare.outputs.version }}-*
@@ -268,7 +268,7 @@ jobs:
             echo '::error::SBOM/scan coverage report is missing or empty.'
             exit 1
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
           name: pandacode-sbom-${{ needs.prepare.outputs.version }}
@@ -284,15 +284,15 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: assets
           pattern: pandacode-${{ needs.prepare.outputs.version }}-*
           merge-multiple: true
       - name: Download SBOMs and scan coverage
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: assets
           name: pandacode-sbom-${{ needs.prepare.outputs.version }}
@@ -320,14 +320,14 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: assets
           pattern: pandacode-${{ needs.prepare.outputs.version }}-*
           merge-multiple: true
       - name: Download the self-hosted relay bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: assets
           name: pandaos-relay-${{ needs.prepare.outputs.version }}
@@ -336,7 +336,7 @@ jobs:
         run: sha256sum -c "pandaos-relay-$VERSION.mjs.sha256"
       - name: Download SBOMs and scan coverage
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: assets
           name: pandacode-sbom-${{ needs.prepare.outputs.version }}
@@ -406,8 +406,8 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: '22', registry-url: 'https://registry.npmjs.org' }
       - name: Publish npx pandacode
         working-directory: packages/npx
