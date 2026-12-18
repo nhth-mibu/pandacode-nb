@@ -10462,6 +10462,7 @@ pub(crate) fn main_invoke_handler(invoke: tauri::ipc::Invoke<tauri::Wry>) -> boo
         crash_guard::commands::set_crash_restart_enabled,
         crash_guard::commands::crash_report_reveal,
         sessions_missing,
+        app_updates::app_update_config,
         app_updates::app_update_install_supported,
         app_restart::restart_app,
         agent_updates::check_agent_updates,

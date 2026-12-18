@@ -24,6 +24,8 @@ export interface AppUpdates {
   readonly state: UpdateState;
   readonly mode: UpdateMode;
   readonly supported: boolean;
+  readonly releasesUrl: string;
+  readonly upstreamOnly: boolean;
   /** False for a Linux run outside an AppImage: updates are reported, never installed. */
   readonly installable: boolean;
   subscribe(listener: () => void): () => void;
@@ -39,6 +41,7 @@ const KEY = 'pandacode.autoUpdate';
 const FIRST_CHECK = 30_000;
 
 type Pending = { version: string; download(onEvent: (event: { event: string; data?: { contentLength?: number; chunkLength?: number } }) => void): Promise<void>; install(): Promise<void> };
+type UpdateConfig = { checkSupported: boolean; upstreamOnly: boolean; installSupported: boolean; releasesUrl: string | null };
 
 let instance: AppUpdates | undefined;
 export const appUpdates = (): AppUpdates | undefined => instance;
@@ -59,13 +62,19 @@ export function startAppUpdates(host: UpdatesHost): AppUpdates {
   let mode: UpdateMode = (() => { try { return parseUpdateMode(localStorage.getItem(KEY)); } catch { return 'automatic' as const; } })();
   // Until the native answer arrives nothing has been checked, so nothing can install.
   let installable = preview && state.kind !== 'off', approved = false;
-  const known = !nativeDesktop ? Promise.resolve() : call<boolean>('app_update_install_supported')
-    .then(value => { installable = value; }, cause => { console.warn('Could not tell how PandaCode was installed:', cause); });
+  let config: UpdateConfig | undefined;
+  const known = !nativeDesktop ? Promise.resolve() : call<UpdateConfig>('app_update_config')
+    .then(value => {
+      config = value;
+      installable = value.installSupported;
+      if (value.upstreamOnly && mode === 'automatic') mode = 'notify';
+      set(value.checkSupported ? state : { kind: 'manual' });
+    }, cause => { console.warn('Could not read the app update configuration:', cause); });
   let pending: Pending | null = null, lastCheck = 0, lastInput = Date.now(), checking: Promise<void> | null = null;
   let checkTimer: number | undefined, restartTimer: number | undefined;
   function syncTimers(): void {
     if (!nativeDesktop) return;
-    const mayCheck = mode !== 'off' && state.kind !== 'checking' && state.kind !== 'downloading' && state.kind !== 'ready' && state.kind !== 'installing';
+    const mayCheck = mode !== 'off' && state.kind !== 'manual' && state.kind !== 'checking' && state.kind !== 'downloading' && state.kind !== 'ready' && state.kind !== 'installing';
     if (mayCheck && checkTimer === undefined) {
       checkTimer = window.setTimeout(() => {
         checkTimer = undefined;
@@ -98,14 +107,21 @@ export function startAppUpdates(host: UpdatesHost): AppUpdates {
   }
 
   async function run(): Promise<void> {
-    if (!nativeDesktop || state.kind === 'downloading' || state.kind === 'ready' || state.kind === 'installing') return;
+    if (!nativeDesktop) return;
+    if (!config) await known;
+    if (state.kind === 'manual' || state.kind === 'downloading' || state.kind === 'ready' || state.kind === 'installing') return;
     lastCheck = Date.now();
     set({ kind: 'checking' });
-    await known;
     try {
       const { check } = await import('@tauri-apps/plugin-updater');
-      const update = await check() as Pending | null;
+      const update = await check();
       if (!update) { set({ kind: 'current', checkedAt: Date.now() }); return; }
+      if (config?.upstreamOnly) {
+        set({ kind: 'upstream', version: update.version });
+        try { await update.close(); }
+        catch (cause) { console.warn('Could not release the upstream update handle:', cause); }
+        return;
+      }
       pending = update;
       if (downloadsOnItsOwn(mode, installable)) await download(update); else set({ kind: 'available', version: update.version });
     } catch (cause) {
@@ -115,8 +131,14 @@ export function startAppUpdates(host: UpdatesHost): AppUpdates {
   }
   const check = () => (checking ??= run().finally(() => { checking = null; }));
 
+  const releasesUrl = () => config?.releasesUrl ?? PROJECT_LINKS.releases;
+
   async function openReleases(): Promise<void> {
-    try { await call('open_external_url', { url: PROJECT_LINKS.releases }); }
+    await known;
+    const url = state.kind === 'upstream'
+      ? `${PROJECT_LINKS.releases}/tag/v${encodeURIComponent(state.version)}`
+      : releasesUrl();
+    try { await call('open_external_url', { url }); }
     catch (cause) { (host.notifyError ?? host.notify)(`Couldn’t open the release page: ${message(cause)}`); }
   }
 
@@ -156,10 +178,12 @@ export function startAppUpdates(host: UpdatesHost): AppUpdates {
     get state() { return state; },
     get mode() { return mode; },
     get installable() { return installable; },
+    get releasesUrl() { return releasesUrl(); },
+    get upstreamOnly() { return config?.upstreamOnly ?? false; },
     supported: nativeDesktop,
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     setMode(next) {
-      mode = next;
+      mode = config?.upstreamOnly && next === 'automatic' ? 'notify' : next;
       try { localStorage.setItem(KEY, next); } catch { /* A per-device preference only. */ }
       if (next !== 'off' && state.kind !== 'ready') void check();
       syncTimers();
@@ -195,9 +219,12 @@ export function mountUpdatePill(pill: HTMLButtonElement, updates: AppUpdates): v
   };
   updates.subscribe(paint);
   pill.addEventListener('click', () => {
-    if (updates.state.kind === 'available' && !updates.installable) void updates.openReleases();
+    if (updates.state.kind === 'upstream' || (updates.state.kind === 'available' && !updates.installable)) void updates.openReleases();
     else void updates.restart();
   });
-  later.addEventListener('click', () => { if (updates.state.kind === 'available') dismissed = updates.state.version; paint(); });
+  later.addEventListener('click', () => {
+    if (updates.state.kind === 'available' || updates.state.kind === 'upstream') dismissed = updates.state.version;
+    paint();
+  });
   paint();
 }

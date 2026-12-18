@@ -5,12 +5,17 @@ import { registerHooks } from 'node:module';
 // The pure parts of the updater: modes, when a downloaded update may restart the app, and what About says.
 const { readyToRestart, restartNow, downloadsOnItsOwn, parseUpdateMode, updatePrompt, describeUpdate, CHECK_EVERY, IDLE_BEFORE_RESTART } = await import('../src/app-updates-policy.ts');
 
-test('the idle automatic updater sleeps between release checks', async t => {
+async function mockUpdater(t, configuration) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_000_000 });
   const globals = {
     window: { setTimeout, clearTimeout, setInterval: t.mock.fn(setInterval), clearInterval },
     localStorage: { getItem: () => null, setItem() {} },
     addEventListener() {},
+    updaterCall: t.mock.fn(async command => command === 'app_update_config' ? configuration : undefined),
+    updaterCheck: t.mock.fn(async () => {
+      if (!configuration.checkSupported) throw new Error('Updater does not have any endpoints set.');
+      return null;
+    }),
   };
   for (const [key, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -18,9 +23,9 @@ test('the idle automatic updater sleeps between release checks', async t => {
     t.after(() => { if (original) Object.defineProperty(globalThis, key, original); else delete globalThis[key]; });
   }
   const stubs = {
-    './bridge': 'export const nativeDesktop = true, preview = false, call = async () => false;',
-    './about-settings': 'export const PROJECT_LINKS = {};',
-    '@tauri-apps/plugin-updater': 'export const check = async () => null;',
+    './bridge': 'export const nativeDesktop = true, preview = false, call = (...args) => globalThis.updaterCall(...args);',
+    './about-settings': 'export const PROJECT_LINKS = { releases: "https://github.com/aicodeking/pandacode/releases" };',
+    '@tauri-apps/plugin-updater': 'export const check = () => globalThis.updaterCheck();',
   };
   const hooks = registerHooks({
     resolve(name, context, next) {
@@ -34,8 +39,13 @@ test('the idle automatic updater sleeps between release checks', async t => {
   t.after(() => hooks.deregister());
   const { startAppUpdates } = await import('../src/app-updates.ts');
   const updates = startAppUpdates({ busy: () => false, notify() {} });
+  return { updates, ...globals };
+}
+
+test('the idle automatic updater sleeps between release checks', async t => {
+  const { updates, window } = await mockUpdater(t, { checkSupported: true, installSupported: false });
   assert.equal(updates.mode, 'automatic');
-  assert.equal(globals.window.setInterval.mock.callCount(), 0);
+  assert.equal(window.setInterval.mock.callCount(), 0);
   t.mock.timers.tick(29_999);
   assert.equal(updates.state.kind, 'idle');
   t.mock.timers.tick(1);
@@ -50,12 +60,55 @@ test('the idle automatic updater sleeps between release checks', async t => {
   assert.equal(updates.state.kind, 'checking');
   await updates.check();
   assert.equal(updates.state.checkedAt, first.checkedAt + CHECK_EVERY);
-  assert.equal(globals.window.setInterval.mock.callCount(), 0);
+  assert.equal(window.setInterval.mock.callCount(), 0);
 
   updates.setMode('off');
   const last = updates.state;
   t.mock.timers.tick(CHECK_EVERY);
   assert.equal(updates.state, last);
+});
+
+test('NB checks upstream on schedule and opens release notes without installing', async t => {
+  const releasesUrl = 'https://github.com/nhth-mibu/pandacode-nb/releases';
+  const { updates, updaterCall, updaterCheck } = await mockUpdater(t, {
+    checkSupported: true, upstreamOnly: true, installSupported: false, releasesUrl,
+  });
+  const update = { version: '0.3.195', close: t.mock.fn(), download: t.mock.fn(), install: t.mock.fn() };
+  updaterCheck.mock.mockImplementation(async () => update);
+  assert.equal(updates.mode, 'notify');
+  t.mock.timers.tick(30_000);
+  assert.equal(updates.state.kind, 'checking');
+  await updates.check();
+  assert.deepEqual(updates.state, { kind: 'upstream', version: '0.3.195' });
+  assert.match(updatePrompt(updates.state, false, null).label, /Upstream 0.3.195/);
+  assert.equal(updatePrompt(updates.state, false, '0.3.195'), null);
+  assert.equal(updates.releasesUrl, releasesUrl);
+  await updates.openReleases();
+  assert.deepEqual(updaterCall.mock.calls.at(-1).arguments, ['open_external_url', {
+    url: 'https://github.com/aicodeking/pandacode/releases/tag/v0.3.195',
+  }]);
+  await updates.restart();
+  assert.equal(update.download.mock.callCount(), 0);
+  assert.equal(update.install.mock.callCount(), 0);
+  assert.equal(update.close.mock.callCount(), 1);
+  updates.setMode('off');
+  t.mock.timers.tick(CHECK_EVERY);
+  assert.equal(updaterCheck.mock.callCount(), 1);
+});
+
+test('builds without an updater endpoint direct users to their own releases', async t => {
+  const releasesUrl = 'https://github.com/nhth-mibu/pandacode-nb/releases';
+  const { updates, updaterCall, updaterCheck } = await mockUpdater(t, {
+    checkSupported: false, installSupported: false, releasesUrl,
+  });
+  t.mock.timers.tick(CHECK_EVERY);
+  await updates.check();
+  assert.equal(updates.state.kind, 'manual', describeUpdate(updates.state, updates.mode));
+  assert.equal(describeUpdate(updates.state, updates.mode), 'Download updates from GitHub Releases.');
+  assert.equal(updaterCheck.mock.callCount(), 0);
+  assert.equal(updates.releasesUrl, releasesUrl);
+  await updates.openReleases();
+  assert.deepEqual(updaterCall.mock.calls.at(-1).arguments, ['open_external_url', { url: releasesUrl }]);
 });
 
 test('a downloaded update restarts only when no agent works and the user stepped away', () => {

@@ -62,22 +62,37 @@ function mountUpdates(host: HTMLElement): () => void {
   const updates = appUpdates();
   const status = host.querySelector<HTMLElement>('.settings-update-status')!;
   const action = host.querySelector<HTMLButtonElement>('.settings-update-action')!;
+  const releases = host.querySelector<HTMLButtonElement>('.settings-updates [data-url]')!;
+  const modeRow = host.querySelector<HTMLElement>('.settings-updates-auto')!;
   const modeSelect = host.querySelector<HTMLSelectElement>('[data-update-mode]')!;
   if (!updates?.supported) {
     status.textContent = describeUpdate({ kind: 'off' }, 'off');
-    host.querySelector<HTMLElement>('.settings-updates-auto')?.remove();
+    modeRow.hidden = true;
     return () => {};
   }
   const paint = () => {
     const state = updates.state;
     status.textContent = describeUpdate(state, updates.mode, Date.now(), updates.installable);
+    releases.dataset.url = updates.releasesUrl;
+    if (updates.upstreamOnly) {
+      modeSelect.querySelector('option[value="automatic"]')?.remove();
+      modeRow.querySelector('small')!.textContent = 'Notify me checks upstream PandaCode releases at launch and every six hours.';
+      releases.textContent = 'NB releases';
+    }
+    modeRow.hidden = state.kind === 'manual';
     modeSelect.value = updates.mode;
     const restartable = updates.installable && (state.kind === 'ready' || state.kind === 'available');
-    action.hidden = state.kind === 'downloading' || state.kind === 'installing';
+    action.hidden = state.kind === 'manual' || state.kind === 'downloading' || state.kind === 'installing';
     action.disabled = state.kind === 'checking';
-    action.textContent = restartable ? (state.kind === 'ready' ? 'Restart now' : 'Install') : 'Check now';
+    action.textContent = state.kind === 'upstream' ? 'View upstream release'
+      : restartable ? (state.kind === 'ready' ? 'Restart now' : 'Install') : 'Check now';
   };
-  const click = () => { void (updates.installable && (updates.state.kind === 'ready' || updates.state.kind === 'available') ? updates.restart() : updates.check()); };
+  const click = () => {
+    const { kind } = updates.state;
+    if (kind === 'upstream') void updates.openReleases();
+    else if (updates.installable && (kind === 'ready' || kind === 'available')) void updates.restart();
+    else void updates.check();
+  };
   const change = () => updates.setMode(modeSelect.value as UpdateMode);
   action.addEventListener('click', click);
   modeSelect.addEventListener('change', change);

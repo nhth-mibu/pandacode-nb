@@ -407,7 +407,7 @@ export function mountSettings(host: HTMLElement, options: SettingsOptions): Sett
     const updates = appUpdates();
     return {
       agentInstalled: providersNow.some(provider => provider.installed && !PLANS.has(provider.id)),
-      updateMode: updates?.supported ? updates.mode : null,
+      updateMode: updates?.supported && !updates.upstreamOnly && updates.state.kind !== 'manual' ? updates.mode : null,
       telemetryOff: null, routingOn: null, connectSignedIn: null,
       turnChecks: turnChecksEnabled(),
     };
@@ -671,7 +671,8 @@ export function mountSettings(host: HTMLElement, options: SettingsOptions): Sett
     const about = tabs.find(tab => tab.dataset.section === 'about')!;
     const paint = () => {
       const kind = updates.state.kind;
-      const tone = kind === 'available' || kind === 'ready' ? 'info' : kind === 'error' ? 'danger' : '';
+      if (kind === 'manual' || (updates.upstreamOnly && kind === 'idle')) recommended?.refresh();
+      const tone = kind === 'upstream' || kind === 'available' || kind === 'ready' ? 'info' : kind === 'error' ? 'danger' : '';
       if (tone) host.dataset.updateTone = tone; else delete host.dataset.updateTone;
       about.title = tone === 'info' ? 'About · update available' : 'About';
     };

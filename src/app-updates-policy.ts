@@ -3,6 +3,8 @@
  * describes each state. */
 export type UpdateState =
   | { kind: 'off' }
+  | { kind: 'manual' }
+  | { kind: 'upstream'; version: string }
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'current'; checkedAt: number }
@@ -46,6 +48,12 @@ export function restartNow(mode: UpdateMode, approved: boolean, busy: boolean, l
  * dismissed with Later), Restart to update once downloaded. Null hides it. */
 export function updatePrompt(state: UpdateState, installable: boolean, dismissed: string | null): { label: string; title: string; later: boolean } | null {
   switch (state.kind) {
+    case 'upstream':
+      return state.version === dismissed ? null : {
+        label: `Upstream ${state.version} available`,
+        title: 'View the upstream PandaCode release on GitHub.',
+        later: true,
+      };
     case 'available':
       if (state.version === dismissed) return null;
       return installable
@@ -61,6 +69,8 @@ export function updatePrompt(state: UpdateState, installable: boolean, dismissed
 export function describeUpdate(state: UpdateState, mode: UpdateMode, now = Date.now(), installable = true): string {
   switch (state.kind) {
     case 'off': return 'Updates are installed by the desktop app.';
+    case 'manual': return 'Download updates from GitHub Releases.';
+    case 'upstream': return `PandaCode ${state.version} is available upstream. Merge and rebuild to update this fork.`;
     case 'checking': return 'Checking GitHub Releases…';
     case 'current': { const minutes = Math.round((now - state.checkedAt) / 60_000); return `Up to date · checked ${minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : `${Math.round(minutes / 60)}h ago`}`; }
     case 'available': return installable ? `PandaCode ${state.version} is available.` : `PandaCode ${state.version} is available. Updates for this copy are installed by its package or a new AppImage.`;

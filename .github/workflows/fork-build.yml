@@ -115,8 +115,16 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         run: |
           $config = Join-Path $env:RUNNER_TEMP 'fork-tauri.json'
-          # Fork releases are installed manually and must not download official updates.
-          '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"endpoints":[]}}}' | Set-Content -LiteralPath $config -Encoding utf8
+          @{
+            bundle = @{ createUpdaterArtifacts = $false }
+            plugins = @{
+              # Keep the upstream latest.json endpoint for notifications only.
+              pandacodeUpdates = @{
+                upstreamOnly = $true
+                releasesUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases"
+              }
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $config -Encoding utf8
           $bundleArgs = if ($env:FORMAT -eq 'exe') { @('--no-bundle') } else { @('--bundles', $env:FORMAT) }
           $tauriArgs = @('build', '--config', $config, '--target', $env:TARGET) + $bundleArgs + @('--', '--profile', 'fast-release')
           node node_modules/@tauri-apps/cli/tauri.js @tauriArgs
