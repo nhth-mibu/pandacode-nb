@@ -47,9 +47,14 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
             &MenuItem::with_id(app, "quit", "Quit PandaCode", true, None::<&str>)?,
         ],
     )?;
+    let icon_bytes: &[u8] = if cfg!(target_os = "windows") {
+        include_bytes!("../icons/32x32.png")
+    } else {
+        include_bytes!("../icons/tray-template@2x.png")
+    };
     TrayIconBuilder::with_id(ID)
-        .icon(Image::from_bytes(include_bytes!("../icons/tray-template@2x.png"))?)
-        .icon_as_template(true)
+        .icon(Image::from_bytes(icon_bytes)?)
+        .icon_as_template(!cfg!(target_os = "windows"))
         .tooltip("PandaCode")
         .menu(&menu)
         .show_menu_on_left_click(false)
