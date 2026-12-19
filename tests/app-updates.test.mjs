@@ -24,8 +24,9 @@ async function mockUpdater(t, configuration) {
   }
   const stubs = {
     './bridge': 'export const nativeDesktop = true, preview = false, call = (...args) => globalThis.updaterCall(...args);',
-    './about-settings': 'export const PROJECT_LINKS = { releases: "https://github.com/aicodeking/pandacode/releases" };',
+    './project-links': 'export const PROJECT_LINKS = { releases: "https://github.com/aicodeking/pandacode/releases" };',
     '@tauri-apps/plugin-updater': 'export const check = () => globalThis.updaterCheck();',
+    '@tauri-apps/api/app': 'export const getVersion = async () => "0.0.0";',
   };
   const hooks = registerHooks({
     resolve(name, context, next) {

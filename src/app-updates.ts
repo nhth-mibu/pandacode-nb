@@ -10,7 +10,7 @@
  * data. The browser preview never checks. */
 import { call, nativeDesktop, preview } from './bridge';
 import { CHECK_EVERY, downloadsOnItsOwn, parseUpdateMode, restartNow, updatePrompt, type UpdateMode, type UpdateState } from './app-updates-policy';
-import { PROJECT_LINKS } from './about-settings';
+import { PROJECT_LINKS } from './project-links';
 import { errorText } from './error-text';
 export { describeUpdate, type UpdateMode, type UpdateState } from './app-updates-policy';
 
@@ -61,15 +61,28 @@ export function startAppUpdates(host: UpdatesHost): AppUpdates {
   let state: UpdateState = nativeDesktop ? { kind: 'idle' } : preview ? previewState() : { kind: 'off' };
   let mode: UpdateMode = (() => { try { return parseUpdateMode(localStorage.getItem(KEY)); } catch { return 'automatic' as const; } })();
   // Until the native answer arrives nothing has been checked, so nothing can install.
-  let installable = preview && state.kind !== 'off', approved = false;
+  let installable = preview && state.kind !== 'off', approved = false, running = '';
   let config: UpdateConfig | undefined;
-  const known = !nativeDesktop ? Promise.resolve() : call<UpdateConfig>('app_update_config')
-    .then(value => {
+  /** Tells the Rust side (app_updates.rs, shared with a paired phone's host.updateStatus) what this
+   * updater knows, so a phone sees a check the desktop already made without a second request. Only
+   * the fields a phone reads are published; a failure here must never break the updater. An
+   * upstream-only release is never offered as pending: this copy cannot install it. */
+  const publish = () => {
+    if (!nativeDesktop) return;
+    const update = state.kind === 'available' || state.kind === 'downloading' || state.kind === 'ready' || state.kind === 'installing' ? state.version : null;
+    void call('app_update_publish', { current: running, pending: update, error: state.kind === 'error' ? state.message : null, phase: state.kind }).catch(() => { /* A phone's view of it only. */ });
+  };
+  // The running version is the phone's "PandaCode x.y.z" line; empty until read, and Rust falls back
+  // to its own package version for the gap.
+  const known = !nativeDesktop ? Promise.resolve() : Promise.all([
+    call<UpdateConfig>('app_update_config').then(value => {
       config = value;
       installable = value.installSupported;
       if (value.upstreamOnly && mode === 'automatic') mode = 'notify';
-      set(value.checkSupported ? state : { kind: 'manual' });
-    }, cause => { console.warn('Could not read the app update configuration:', cause); });
+      if (!value.checkSupported) state = { kind: 'manual' };
+    }, cause => { console.warn('Could not read the app update configuration:', cause); }),
+    import('@tauri-apps/api/app').then(app => app.getVersion()).then(value => { running = value; }, cause => { console.warn('Could not read the PandaCode version:', cause); }),
+  ]).then(() => set(state));
   let pending: Pending | null = null, lastCheck = 0, lastInput = Date.now(), checking: Promise<void> | null = null;
   let checkTimer: number | undefined, restartTimer: number | undefined;
   function syncTimers(): void {
@@ -93,7 +106,7 @@ export function startAppUpdates(host: UpdatesHost): AppUpdates {
       restartTimer = undefined;
     }
   }
-  const set = (next: UpdateState) => { state = next; syncTimers(); listeners.forEach(listener => listener()); };
+  const set = (next: UpdateState) => { state = next; syncTimers(); listeners.forEach(listener => listener()); publish(); };
   const message = (cause: unknown) => errorText(cause, 'An unexpected error occurred.');
 
   async function download(update: Pending): Promise<void> {
