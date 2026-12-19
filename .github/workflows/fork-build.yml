@@ -196,10 +196,11 @@ jobs:
           pattern: nb-*
           merge-multiple: true
           path: assets
-      - name: Publish the two verified assets
+      - name: Publish every verified asset
         run: |
-          assets=("assets/PandaCode-NB-$VERSION-Windows-x64-Portable.exe"
-                  "assets/PandaCode-NB-$VERSION-Ubuntu-26.04-x64.deb")
+          shopt -s nullglob
+          assets=(assets/PandaCode-NB-"$VERSION"-*)
+          test "${#assets[@]}" -gt 0
           for asset in "${assets[@]}"; do test -s "$asset"; done
           tag="nb-v$VERSION-$GITHUB_RUN_NUMBER"
           gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
