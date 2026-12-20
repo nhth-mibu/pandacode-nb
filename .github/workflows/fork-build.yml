@@ -159,11 +159,23 @@ jobs:
 
   promote-upstream:
     needs: [source, build]
-    if: needs.source.outputs.sync == 'true'
+    # macOS runners are often unavailable, so only Windows and Linux must pass to promote the merge.
+    if: always() && needs.source.result == 'success' && needs.source.outputs.sync == 'true'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
+      - name: Require the Windows and Linux builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100")
+          for name in Windows-x64-Portable Ubuntu-26.04-x64; do
+            conclusion=$(jq -r --arg name "$name" '.jobs[] | select(.name == $name) | .conclusion' <<<"$jobs")
+            echo "$name: $conclusion"
+            test "$conclusion" = success
+          done
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.source.outputs.base }}
