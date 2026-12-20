@@ -20,7 +20,10 @@ concurrency:
 
 jobs:
   source:
-    if: github.repository == 'nhth-mibu/pandacode-nb' && github.ref == 'refs/heads/pandacode-nhat'
+    # A promoted nightly merge was already built before it was pushed: don't build it again.
+    if: >-
+      github.repository == 'nhth-mibu/pandacode-nb' && github.ref == 'refs/heads/pandacode-nhat' &&
+      !(github.event_name == 'push' && github.event.head_commit.committer.email == '41898282+github-actions[bot]@users.noreply.github.com')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.source.outputs.sha }}
@@ -176,10 +179,20 @@ jobs:
             echo "$name: $conclusion"
             test "$conclusion" = success
           done
+      - name: Require the sync token
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          # The built-in token cannot push upstream changes to .github/workflows.
+          if [[ -z "$SYNC_TOKEN" ]]; then
+            echo '::error::Add a SYNC_TOKEN secret (a token with Contents and Workflows write access to this repository).'
+            exit 1
+          fi
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.source.outputs.base }}
           fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: upstream-candidate
