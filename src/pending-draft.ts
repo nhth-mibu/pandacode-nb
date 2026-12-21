@@ -1,6 +1,6 @@
 import { keepActiveBootPromptFor } from './boot-prompt.ts';
 import type { ProviderId, Session } from './types';
-import { defaultMode } from './approval-modes';
+import { defaultMode } from './approval-modes.ts';
 
 /* ⌘N's placeholder draft: a New task opens at once as an empty, focused composer (a placeholder session with a local id)
  * while create_session runs, and the created draft then takes its place. This is the state machine for that handoff; the
