@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const DESKTOP_RELEASE = 'release.yml';
+// fork-build.yml publishes the PandaCode NB desktop builds, which are meant to be latest.
+const DESKTOP_RELEASES = new Set(['release.yml', 'fork-build.yml']);
 const SKIP_MARKER = /\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:\s*true/i;
 
 // Joins shell line continuations so a flag on a later line belongs to its command.
@@ -10,7 +11,7 @@ export function logicalLines(text) {
 }
 
 export function releaseCreateProblems(name, text) {
-  if (name === DESKTOP_RELEASE) return [];
+  if (DESKTOP_RELEASES.has(name)) return [];
   return logicalLines(text)
     .filter((line) => /\bgh\s+release\s+create\b/.test(line) && !/--latest=false(?![\w-])/.test(line))
     .map((line) => `${name}: gh release create without --latest=false: ${line.trim()}`);
