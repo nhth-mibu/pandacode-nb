@@ -753,19 +753,21 @@ async fn allow_named_team_mode(app: &tauri::AppHandle, params: &Value) -> Result
     let Some(profile_id) = name_param(params, "profileId")? else {
         return Ok(());
     };
-    let mode = name_param(params, "mode")?
-        .unwrap_or_else(|| if params["provider"].as_str() == Some("local") {
-            "ask".into()
-        } else {
-            crate::storage::default_permission_mode(params["provider"].as_str().unwrap_or_default()).into()
-        });
+    let mode = name_param(params, "mode")?;
     let store = app.state::<AppState>().store.clone();
     crate::blocking(move || {
         let store = store.lock().map_err(|e| e.to_string())?;
         let library = crate::architect::profiles::read(&store)?;
         let profile = library.profiles.iter().find(|profile| profile.id == profile_id)
             .ok_or("That team is no longer on this computer.")?;
-        crate::local_models::require_team_review(&profile.setup.architect.provider, &mode, &profile.setup.config)
+        // No mode asked for: the team's lead starts in its own harness's default, as team.rs does.
+        let lead = profile.setup.architect.provider.as_str();
+        let mode = mode.unwrap_or_else(|| if lead == "local" {
+            "ask".into()
+        } else {
+            crate::storage::default_permission_mode(lead).into()
+        });
+        crate::local_models::require_team_review(lead, &mode, &profile.setup.config)
     }).await
 }
 

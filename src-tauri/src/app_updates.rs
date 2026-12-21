@@ -193,6 +193,12 @@ pub(crate) fn configure(app: &tauri::AppHandle) {
     INSTALL_BLOCKED.store(!config.check_supported || config.upstream_only, Ordering::SeqCst);
 }
 
+/// True on a build that never installs over itself (no updater endpoints, or an `upstreamOnly`
+/// fork build): a version found by a check is not one this host can install.
+pub(crate) fn install_blocked() -> bool {
+    INSTALL_BLOCKED.load(Ordering::SeqCst)
+}
+
 fn install_supported_now() -> bool {
     !INSTALL_BLOCKED.load(Ordering::SeqCst)
         && install_supported(cfg!(target_os = "linux"), std::env::var_os("APPIMAGE").is_some_and(|path| !path.is_empty()))

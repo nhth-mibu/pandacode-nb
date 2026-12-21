@@ -343,8 +343,10 @@ export function mountPromptAttachments(host: AttachmentsHost) {
         }
         attached.push(baseName(path));
       } catch (error) {
-        // Refusals (cap, blocked task, duplicate, images unsupported) keep their real message.
-        if (dropped && !(nativeDesktop && isPdfPath(path)) && !(error instanceof AttachRefused)) failed.push({ path, error }); else if (error instanceof AttachDuplicate) duplicate(work, error); else fail(work, error);
+        // Refusals (cap, blocked task, duplicate, images unsupported) keep their real message. A
+        // dropped path that cannot be read (a scanned, locked or huge PDF too) goes into the
+        // prompt instead, so the harness can open it from disk.
+        if (dropped && !(error instanceof AttachRefused)) failed.push({ path, error }); else if (error instanceof AttachDuplicate) duplicate(work, error); else fail(work, error);
       } finally { work.slots.shift(); }
     }
     if (attached.length && !quiet(work)) host.notify(attached.length === 1 ? `Attached ${attached[0]}` : `Attached ${attached.length} items`);
@@ -373,14 +375,18 @@ export function mountPromptAttachments(host: AttachmentsHost) {
       work.holdRefusals = failed.length > 0 || files.slice(index).some(insertable);
       if (!work.holdRefusals) flushRefusals(work);
       try {
+        let name: string;
         if (fileKind(file) === 'image') {
           const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error('Could not read the image.')); reader.onload = () => resolve(String(reader.result)); reader.readAsDataURL(file); });
-          await addImage(work, { dataUrl, name: file.name || (origin === 'paste' ? 'Pasted image.png' : 'Image.png'), origin });
+          name = file.name || (origin === 'paste' ? 'Pasted image.png' : 'Image.png');
+          await addImage(work, { dataUrl, name, origin });
         } else {
           const { readDocumentFile } = await import('./attachment-document');
-          await add(work, { kind: 'document', id: id(), ...await readDocumentFile(file, isPdfFile(file)) });
+          const document = await readDocumentFile(file, isPdfFile(file));
+          name = document.name;
+          await add(work, { kind: 'document', id: id(), ...document });
         }
-        attached.push(file.name);
+        attached.push(name);
       } catch (error) {
         // Pasted images and refusals (cap, blocked task, duplicate) keep their real message; other
         // unreadable files (binaries, folders) go in by name.

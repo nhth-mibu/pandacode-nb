@@ -235,10 +235,14 @@ export async function mountBrowser(host: HTMLElement, options: Options): Promise
   overlays.observe(document.documentElement, { attributes: true, attributeFilter: ['data-native-material', 'data-theme'] });
   observeMenus();
   window.addEventListener('resize', scheduleBounds);
+  window.addEventListener('pandacode-ui-scale-change', scheduleBounds);
   let resolution: MediaQueryList | undefined;
   function watchResolution(): void {
     resolution?.removeEventListener('change', watchResolution);
-    resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    // A narrow range, not an exact match: a fractional zoom × DPI ratio may never equal itself as
+    // a media query, and a query that starts false never fires `change`.
+    const ratio = window.devicePixelRatio;
+    resolution = window.matchMedia(`(min-resolution: ${ratio - 0.001}dppx) and (max-resolution: ${ratio + 0.001}dppx)`);
     resolution.addEventListener('change', watchResolution);
     scheduleBounds();
   }
@@ -261,7 +265,7 @@ export async function mountBrowser(host: HTMLElement, options: Options): Promise
       disposed = true; ++request; clearTimeout(frame); resize.disconnect(); menus.clear(); overlays.disconnect();
       // Hide promptly even when a navigation operation has not returned yet.
       const hiding = guest('browser_bounds', { bounds: bounds(), visible: false }).catch(() => {});
-      unlisten.forEach(stop => stop()); window.removeEventListener('resize', scheduleBounds);
+      unlisten.forEach(stop => stop()); window.removeEventListener('resize', scheduleBounds); window.removeEventListener('pandacode-ui-scale-change', scheduleBounds);
       resolution?.removeEventListener('change', watchResolution);
       window.removeEventListener('focus', restoreVisibility); document.removeEventListener('visibilitychange', restoreVisibility);
       host.removeEventListener('click', click); host.removeEventListener('submit', submit); host.removeEventListener('keydown', keydown);

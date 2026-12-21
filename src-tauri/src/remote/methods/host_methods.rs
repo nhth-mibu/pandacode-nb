@@ -107,6 +107,10 @@ impl Run for CheckUpdate {
         Box::pin(async move {
             allow_write(ctx.full_access)?;
             let version = ctx.app.package_info().version.to_string();
+            // An upstream-only fork build must not show a phone an update it cannot install.
+            if app_updates::install_blocked() {
+                return Ok(app_updates::status_json(&version));
+            }
             run_check(&version, || Box::pin(async move { real_check(ctx.app).await })).await
         })
     }

@@ -68,7 +68,7 @@ function mountUpdates(host: HTMLElement): () => void {
     if (updates.upstreamOnly) {
       modeSelect.querySelector('option[value="automatic"]')?.remove();
       modeRow.querySelector('small')!.textContent = 'Notify me checks upstream PandaCode releases at launch and every six hours.';
-      releases.textContent = 'NB releases';
+      releases.innerHTML = `NB releases${icon('forward')}`;
     }
     modeRow.hidden = state.kind === 'manual';
     modeSelect.value = updates.mode;

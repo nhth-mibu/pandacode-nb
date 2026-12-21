@@ -56,7 +56,7 @@ impl Default for LaunchContext {
             project_id: None,
             provider: "codex".into(),
             model: "default".into(),
-            mode: default_launch_mode(),
+            mode: storage::default_permission_mode("codex").into(),
             reasoning_effort: None,
         }
     }
@@ -1714,8 +1714,8 @@ mod tests {
     }
 
     #[test]
-    fn launcher_defaults_to_full_but_keeps_saved_permission_choices() {
-        assert_eq!(LaunchContext::default().mode, "full");
+    fn launcher_defaults_to_approve_for_me_but_keeps_saved_permission_choices() {
+        assert_eq!(LaunchContext::default().mode, "auto");
         let store = storage::Store::open(Path::new(":memory:")).unwrap();
         let project = store.add_project(&std::env::temp_dir()).unwrap();
         for provider in [

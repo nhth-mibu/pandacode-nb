@@ -287,7 +287,12 @@ pub(super) fn apply_selection(store: &Store, sid: &str, selection: &ModelSelecti
     // "Approve for me" follows the harness: its mode id differs (Codex `auto`, Claude `review`).
     let old: String = store.db.query_row("SELECT provider FROM sessions WHERE id=?1", [sid], |r| r.get(0)).map_err(|e| e.to_string())?;
     let (from, to) = (storage::default_permission_mode(&old), storage::default_permission_mode(&selection.provider));
-    store.db.execute("UPDATE sessions SET provider=?2,model=?3,reasoning_effort=?4,context_used_tokens=NULL,context_window=NULL,mode=CASE WHEN mode=?5 AND ?5<>'full' THEN ?6 ELSE mode END WHERE id=?1",params![sid,selection.provider,selection.model,selection.reasoning_effort,from,to]).map_err(|e|e.to_string())?;
+    store.db.execute("UPDATE sessions SET provider=?2,model=?3,reasoning_effort=?4,context_used_tokens=NULL,context_window=NULL,mode=CASE WHEN mode=?5 AND ?5<>'full' AND ?6<>'full' THEN ?6 ELSE mode END WHERE id=?1",params![sid,selection.provider,selection.model,selection.reasoning_effort,from,to]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+/// Puts a new task in its harness's default mode, after a default team may have changed the harness.
+pub(crate) fn sync_default_mode(store: &Store, sid: &str) -> Result<()> {
+    store.db.execute("UPDATE sessions SET mode=?2 WHERE id=?1", params![sid, storage::default_permission_mode(&store.session(sid)?.provider)]).map_err(|e| e.to_string())?;
     Ok(())
 }
 /// Called only by user-facing new-task entrypoints, inside their creation transaction.
@@ -370,9 +375,17 @@ fn create_task_with(
     }
     let mut task = store.session(&task.id)?;
     // No mode asked for: start in the default of the harness the team left it on.
-    if mode.is_none() && task.mode != storage::default_permission_mode(&task.provider) {
-        store.db.execute("UPDATE sessions SET mode=?2 WHERE id=?1", params![task.id, storage::default_permission_mode(&task.provider)]).map_err(|e| e.to_string())?;
-        task = store.session(&task.id)?;
+    // An explicit mode is the user's choice and is kept whatever harness the team picks.
+    match mode {
+        None if task.mode != storage::default_permission_mode(&task.provider) => {
+            sync_default_mode(store, &task.id)?;
+            task = store.session(&task.id)?;
+        }
+        Some(mode) if task.mode != mode => {
+            store.db.execute("UPDATE sessions SET mode=?2 WHERE id=?1", params![task.id, mode]).map_err(|e| e.to_string())?;
+            task = store.session(&task.id)?;
+        }
+        _ => {}
     }
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(task)

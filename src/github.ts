@@ -5,7 +5,6 @@ import { TASK_DESCRIPTION_PREVIEW_LENGTH, type FileEntry, type GithubIssue, type
 import { errorText } from './error-text';
 import { GITHUB_STORAGE_KEY as STORAGE_KEY, MAX_REFERENCES, githubEnabled, referenceNumbers } from './github-links';
 import { autoSettleEnabled, autoSettleRemoveEnabled, setAutoSettleEnabled, setAutoSettleRemoveEnabled } from './auto-settle';
-import { defaultMode } from './approval-modes';
 
 export { MAX_REFERENCES, githubEnabled, referenceNumbers };
 
@@ -278,7 +277,7 @@ export function createGithub(host: GithubHost) {
     for (const number of numbers) {
       const issue = importIssues.find(item => item.number === number);
       if (!issue || linkedTask(projectId, number)) continue;
-      const created = await host.call<Session>('create_board_task', { projectId, provider: harness.provider, model: harness.model, mode: defaultMode(harness.provider), title: issue.title.slice(0, 200), description: issueDescription(issue) });
+      const created = await host.call<Session>('create_board_task', { projectId, provider: harness.provider, model: harness.model, title: issue.title.slice(0, 200), description: issueDescription(issue) });
       const linked = await host.call<Session>('set_task_link', { sessionId: created.id, kind: 'issue', link: { kind: 'issue', number: issue.number, url: issue.url, title: issue.title, state: issue.state, checkedAt: 0 } satisfies TaskLink });
       host.upsert(linked); imported++;
     }
