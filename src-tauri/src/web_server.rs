@@ -2104,6 +2104,8 @@ fn web_blocked_command(command: &str) -> bool {
         "browser_close",
         "read_clipboard_image",
         "read_clipboard_text",
+        // Reads a host path; web tabs attach PDFs as uploaded files instead.
+        "read_prompt_pdf",
         "dragged_file_paths",
         "configure_window_appearance",
         "agents_dock_pin",
