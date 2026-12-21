@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Build artifacts, sync upstream, or publish a release
+        description: Build artifacts, sync upstream, publish a Windows and Linux release, or publish a separate macOS release
         type: choice
-        options: [build, sync, release]
+        options: [build, sync, release, release-mac]
         default: build
 
 permissions:
@@ -67,11 +67,12 @@ jobs:
     if: needs.source.outputs.sha != ''
     strategy:
       fail-fast: false
+      # macOS runners are often unavailable, so macOS builds only in its own release-mac run.
       matrix:
-        include:
-          - { os: windows-2025-vs2026, triple: x86_64-pc-windows-msvc, asset: Windows-x64-Portable, ext: exe }
-          - { os: macos-15, triple: aarch64-apple-darwin, asset: macOS-arm64, ext: dmg }
-          - { os: ubuntu-26.04, triple: x86_64-unknown-linux-gnu, asset: Ubuntu-26.04-x64, ext: deb }
+        include: >-
+          ${{ fromJSON(inputs.mode == 'release-mac'
+            && '[{"os":"macos-15","triple":"aarch64-apple-darwin","asset":"macOS-arm64","ext":"dmg"}]'
+            || '[{"os":"windows-2025-vs2026","triple":"x86_64-pc-windows-msvc","asset":"Windows-x64-Portable","ext":"exe"},{"os":"ubuntu-26.04","triple":"x86_64-unknown-linux-gnu","asset":"Ubuntu-26.04-x64","ext":"deb"}]') }}
     name: ${{ matrix.asset }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -162,23 +163,11 @@ jobs:
 
   promote-upstream:
     needs: [source, build]
-    # macOS runners are often unavailable, so only Windows and Linux must pass to promote the merge.
-    if: always() && needs.source.result == 'success' && needs.source.outputs.sync == 'true'
+    if: needs.source.outputs.sync == 'true'
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: write
     steps:
-      - name: Require the Windows and Linux builds
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100")
-          for name in Windows-x64-Portable Ubuntu-26.04-x64; do
-            conclusion=$(jq -r --arg name "$name" '.jobs[] | select(.name == $name) | .conclusion' <<<"$jobs")
-            echo "$name: $conclusion"
-            test "$conclusion" = success
-          done
       - name: Require the sync token
         env:
           SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
@@ -207,7 +196,7 @@ jobs:
 
   release:
     needs: [source, build]
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'release'
+    if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'release-mac')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -215,6 +204,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
       VERSION: ${{ needs.source.outputs.version }}
+      MODE: ${{ inputs.mode }}
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -227,7 +217,8 @@ jobs:
           assets=(assets/PandaCode-NB-"$VERSION"-*)
           test "${#assets[@]}" -gt 0
           for asset in "${assets[@]}"; do test -s "$asset"; done
-          tag="nb-v$VERSION-$GITHUB_RUN_NUMBER"
+          tag="nb-v$VERSION-$GITHUB_RUN_NUMBER" title="PandaCode NB $VERSION (build $GITHUB_RUN_NUMBER)"
+          if [[ "$MODE" == release-mac ]]; then tag+="-macos" title="PandaCode NB $VERSION for macOS (build $GITHUB_RUN_NUMBER)"; fi
           gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
-            --title "PandaCode NB $VERSION (build $GITHUB_RUN_NUMBER)" \
+            --title "$title" \
             --notes "This is a fork of PandaCode. Credit to aicodeking and the PandaCode contributors. [Original PandaCode repository](https://github.com/aicodeking/pandacode). Built from commit $SOURCE_SHA."
