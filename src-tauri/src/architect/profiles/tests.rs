@@ -857,3 +857,33 @@ fn classic_saved_profile_applies_while_design_mode_or_council_is_active() {
     let err = apply(&state, &task.id, &mismatched, Some(&profile_id)).unwrap_err();
     assert!(err.contains("does not match"), "{err}");
 }
+
+#[test]
+fn default_team_starts_new_tasks_in_the_leads_default_and_keeps_explicit_modes() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let source = task(&store);
+    let state = state(store);
+    // The default team is led by Codex, whose default is "Approve for me" (`auto`).
+    apply(&state, &source.id, &setup(), None).unwrap();
+    let store = state.store.lock().unwrap();
+    // No mode asked for from a Full access harness: the task starts in the lead's default.
+    let defaulted = create_user_task(&store, &source.project_id, "kimi", "default", None, None).unwrap();
+    assert_eq!((defaulted.provider.as_str(), defaulted.mode.as_str()), ("codex", "auto"));
+    // An explicit mode is kept whatever harness the team picks.
+    let explicit = create_user_task(&store, &source.project_id, "claude", "sonnet", Some("review"), None).unwrap();
+    assert_eq!((explicit.provider.as_str(), explicit.mode.as_str()), ("codex", "review"));
+}
+
+#[test]
+fn switching_from_approve_for_me_to_a_full_access_harness_keeps_the_mode() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let source = task(&store);
+    let claude = store.create_session(&source.project_id, "claude", "sonnet", "review").unwrap();
+    let to = |provider: &str| ModelSelection { provider: provider.into(), model: "default".into(), reasoning_effort: None };
+    // Between two "Approve for me" harnesses the mode id follows the harness.
+    apply_selection(&store, &claude.id, &to("codex")).unwrap();
+    assert_eq!(store.session(&claude.id).unwrap().mode, "auto");
+    // A harness without it never upgrades the task to Full access.
+    apply_selection(&store, &claude.id, &to("kimi")).unwrap();
+    assert_eq!(store.session(&claude.id).unwrap().mode, "auto");
+}

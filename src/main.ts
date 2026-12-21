@@ -6121,7 +6121,7 @@ async function saveBoardTaskForm(form: HTMLFormElement, data: FormData): Promise
     if (!harness) throw new Error('Open Settings to check your installed agents.');
     // Read before the await: the real list may land while the task is being created.
     const provisional = !providersKnown;
-    saved = await call<Session>('create_board_task', { projectId: form.dataset.projectId, provider: harness.id, model: rememberedModel(harness.id), mode: defaultMode(harness.id), title, description });
+    saved = await call<Session>('create_board_task', { projectId: form.dataset.projectId, provider: harness.id, model: rememberedModel(harness.id), title, description });
     noteProvisional(saved, provisional);
   }
   const index = state.sessions.findIndex(s => s.id === saved.id);
@@ -9657,7 +9657,7 @@ async function configureComposerModel(
     }
     let updated = await call<Session>('configure_session', { sessionId: selected.id, provider: providerId, model });
     // "Approve for me" follows the harness: its mode id differs (Codex `auto`, Claude `review`).
-    if (providerId !== previousProvider && updated.mode !== 'full' && updated.mode === defaultMode(previousProvider) && updated.mode !== defaultMode(providerId)) {
+    if (providerId !== previousProvider && updated.mode !== 'full' && defaultMode(providerId) !== 'full' && updated.mode === defaultMode(previousProvider) && updated.mode !== defaultMode(providerId)) {
       await call('update_session', { attended: true, sessionId: selected.id, mode: defaultMode(providerId) });
       updated = { ...updated, mode: defaultMode(providerId) };
     }
@@ -9932,7 +9932,7 @@ async function startTask(projectId: string): Promise<boolean> {
       finishPendingDraftOpen();
       state.drafts.flush();
     });
-    const creating = call<Session>('create_session', { projectId: active.id, provider: harness.id, model, mode: defaultMode(harness.id), draft: true, effort });
+    const creating = call<Session>('create_session', { projectId: active.id, provider: harness.id, model, draft: true, effort });
     const teamDefault = defaultTeamConfig === undefined && painted ? painted.then(ensureDefaultTeam) : ensureDefaultTeam();
     try {
       [created] = await Promise.all([creating, teamDefault]);
@@ -10125,7 +10125,7 @@ async function createChat(from?: Session): Promise<void> {
     }
     if (!from) leaveDraft('');
     const provisional = from ? provisionalTasks.has(from.id) : !providersKnown;
-    created = await call<Session>('chat_create', from ? { provider: from.provider, model: from.model, mode: from.mode } : { provider: harness.id, model: rememberedModel(harness.id), mode: defaultMode(harness.id) });
+    created = await call<Session>('chat_create', from ? { provider: from.provider, model: from.model, mode: from.mode } : { provider: harness.id, model: rememberedModel(harness.id) });
     noteProvisional(created, provisional);
     if (from?.reasoningEffort) created = await call<Session>('set_reasoning_effort', { sessionId: created.id, reasoningEffort: from.reasoningEffort });
     // Fresh pooled conversations choose their own account when the native run starts.

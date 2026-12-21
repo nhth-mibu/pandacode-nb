@@ -9683,6 +9683,7 @@ fn create_worktree_task_with_hook(
             )?;
             if inherit_defaults {
                 architect::profiles::apply_default(&store, &task.id)?;
+                architect::profiles::sync_default_mode(&store, &task.id)?;
             }
             store.session(&task.id)
         })()
@@ -14175,6 +14176,11 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 /// leaving the right and bottom edges off-screen. Never maximizes: on macOS that
 /// would zoom every launch (and every tray rebuild) on a 13" MacBook.
 fn fit_main_window_to_work_area(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    // A maximized window (restored by the window-state plugin) already fills the work area; on
+    // Windows its outer size counts the invisible resize borders, and resizing would un-maximize it.
+    if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+        return;
+    }
     let monitor = window.current_monitor().ok().flatten()
         .or_else(|| app.primary_monitor().ok().flatten());
     let Some(monitor) = monitor else { return };

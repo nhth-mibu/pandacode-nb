@@ -197,7 +197,7 @@ export function startAppUpdates(host: UpdatesHost): AppUpdates {
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     setMode(next) {
       mode = config?.upstreamOnly && next === 'automatic' ? 'notify' : next;
-      try { localStorage.setItem(KEY, next); } catch { /* A per-device preference only. */ }
+      try { localStorage.setItem(KEY, mode); } catch { /* A per-device preference only. */ }
       if (next !== 'off' && state.kind !== 'ready') void check();
       syncTimers();
       listeners.forEach(listener => listener());

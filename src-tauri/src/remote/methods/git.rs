@@ -938,6 +938,7 @@ fn create_task_worktree(
             // The default team's workers run in full access: only with the switch, as task.start.
             if !trust.untrusted() {
                 crate::architect::profiles::apply_default(&store, &task.id)?;
+                crate::architect::profiles::sync_default_mode(&store, &task.id)?;
             }
             store.session(&task.id)
         })()

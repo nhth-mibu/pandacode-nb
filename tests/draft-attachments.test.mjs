@@ -241,6 +241,21 @@ test('desktop picker and native drop read PDF bytes using the native command', a
   ]);
 });
 
+test('a dropped PDF the desktop cannot read goes into the prompt as its path', async () => {
+  const { mountPromptAttachments } = await loadPasteModule({ nativeDesktop: true, call: `async (cmd) => {
+    if (cmd === "describe_folder") throw new Error("This is not a folder.");
+    if (cmd === "read_prompt_pdf") throw new Error("This PDF is larger than 64 MB.");
+    throw new Error("Unexpected command " + cmd);
+  }` });
+  const errors = [], inserted = [];
+  const attachments = mountPromptAttachments({ taskId: () => 't1', report(error) { errors.push(error); }, blocked: () => '', otherImages: () => 0, rerender() {}, notify() {}, insertText: (_taskId, text) => { inserted.push(text); return true; } });
+  await attachments.attachPaths(['/tmp/Scanned.pdf'], 'unknown', true);
+  assert.deepEqual(errors, []);
+  assert.equal(inserted.length, 1);
+  assert.match(inserted[0], /Scanned\.pdf/);
+  assert.deepEqual(attachments.list('t1'), []);
+});
+
 /** Bundles src/attachments.ts with its desktop and browser dependencies stubbed. */
 async function loadPasteModule({ call = IMPORT_CALL, isMac = false, nativeDesktop = false } = {}) {
   const { build } = await import('esbuild');
