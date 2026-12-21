@@ -757,7 +757,7 @@ async fn allow_named_team_mode(app: &tauri::AppHandle, params: &Value) -> Result
         .unwrap_or_else(|| if params["provider"].as_str() == Some("local") {
             "ask".into()
         } else {
-            crate::storage::DEFAULT_PERMISSION_MODE.into()
+            crate::storage::default_permission_mode(params["provider"].as_str().unwrap_or_default()).into()
         });
     let store = app.state::<AppState>().store.clone();
     crate::blocking(move || {

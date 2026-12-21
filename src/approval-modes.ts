@@ -9,6 +9,11 @@ export const MODE_TONES: Record<Mode, string> = { ask: '', auto: 'edit', review:
 /** An icon's markup carrying a state tone, for a menu row's `leading`. */
 export const toned = (svg: string, tone: string): string => tone ? svg.replace('<svg ', `<svg data-state-tone="${tone}" `) : svg;
 
+/** New tasks start in "Approve for me" where the harness has it (Codex: `auto`, Claude family: `review`), else Full access. Keep in step with `default_permission_mode` in src-tauri/src/storage.rs. */
+export function defaultMode(provider: string): Mode {
+  return provider === 'codex' ? 'auto' : CLAUDE_FAMILY.includes(provider as ProviderId) ? 'review' : 'full';
+}
+
 /** Labels describe the native policy for each harness, not a simulated approval layer. */
 export function approvalModes(provider: ProviderId, current?: Mode): ApprovalMode[] {
   // omp is a Pi fork driven through the same bridge, so it shares Pi's policy.

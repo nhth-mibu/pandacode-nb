@@ -175,7 +175,7 @@ fn new_user_tasks_default_to_full_without_overriding_requested_modes_or_saved_ta
                         details,
                     )
                     .unwrap();
-                    assert_eq!(created.mode, mode.unwrap_or("full"));
+                    assert_eq!(created.mode, mode.unwrap_or(crate::storage::default_permission_mode(&created.provider)));
                 }
             }
             assert_eq!(store.session(&existing.id).unwrap().mode, "plan");
@@ -296,7 +296,7 @@ fn user_worktrees_inherit_defaults_and_agent_worktrees_preserve_source_selection
     )
     .unwrap();
     assert_eq!(ModelSelection::from_session(&user), setup.architect);
-    assert_eq!(user.mode, "full");
+    assert_eq!(user.mode, "auto");
     assert_eq!(user.project_id, source.project_id);
     assert!(user.worktree_path.is_some());
     let agent = crate::create_worktree_task(&state.store, &source.id, "agent-task".into()).unwrap();

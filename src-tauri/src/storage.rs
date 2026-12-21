@@ -24,6 +24,17 @@ pub fn valid_permission_mode(mode: &str) -> bool {
 // selected mode, including restrictive modes chosen before this default changed.
 pub const DEFAULT_PERMISSION_MODE: &str = "full";
 
+/// The mode a new task starts in: "Approve for me" where the harness has it
+/// (Codex `auto`, Claude family `review`), otherwise [`DEFAULT_PERMISSION_MODE`].
+/// Keep in step with `defaultMode` in src/approval-modes.ts.
+pub fn default_permission_mode(provider: &str) -> &'static str {
+    match provider {
+        "codex" => "auto",
+        "claude" | "glm" | "mimo" | "alibaba" => "review",
+        _ => DEFAULT_PERMISSION_MODE,
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {

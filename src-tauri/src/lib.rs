@@ -9674,7 +9674,7 @@ fn create_worktree_task_with_hook(
         let created = (|| {
             let mut source = current_source;
             if inherit_defaults {
-                source.mode = storage::DEFAULT_PERMISSION_MODE.into();
+                source.mode = storage::default_permission_mode(&source.provider).into();
             }
             let task = store.create_canonical_worktree_session(
                 &source,

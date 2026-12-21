@@ -929,7 +929,7 @@ fn create_task_worktree(
             .map_err(|e| e.to_string())?;
         let created = (|| {
             let mut source = current_source;
-            source.mode = crate::storage::DEFAULT_PERMISSION_MODE.into();
+            source.mode = crate::storage::default_permission_mode(&source.provider).into();
             let task = store.create_canonical_worktree_session(
                 &source,
                 &worktree.path,
