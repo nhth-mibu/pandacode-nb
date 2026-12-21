@@ -87,7 +87,7 @@ fn control_comment_releases_gate_for_connect_task_and_team_creation() {
             |_, _| (),
             move |state, project, ()| {
                 let mut start = crate::remote::start::parse(&json!({
-                    "projectId": project, "provider": "codex", "model": "default", "prompt": "Hello"
+                    "projectId": project, "provider": "codex", "model": "default", "mode": "full", "prompt": "Hello"
                 }))?;
                 start.full_access = Some(true);
                 start.team = team;

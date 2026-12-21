@@ -368,7 +368,12 @@ fn create_task_with(
     if team {
         apply_default(store, &task.id)?;
     }
-    let task = store.session(&task.id)?;
+    let mut task = store.session(&task.id)?;
+    // No mode asked for: start in the default of the harness the team left it on.
+    if mode.is_none() && task.mode != storage::default_permission_mode(&task.provider) {
+        store.db.execute("UPDATE sessions SET mode=?2 WHERE id=?1", params![task.id, storage::default_permission_mode(&task.provider)]).map_err(|e| e.to_string())?;
+        task = store.session(&task.id)?;
+    }
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(task)
 }

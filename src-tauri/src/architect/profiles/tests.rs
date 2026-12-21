@@ -175,7 +175,7 @@ fn new_user_tasks_default_to_full_without_overriding_requested_modes_or_saved_ta
                         details,
                     )
                     .unwrap();
-                    assert_eq!(created.mode, mode.unwrap_or("full"));
+                    assert_eq!(created.mode, mode.unwrap_or(crate::storage::default_permission_mode(&created.provider)));
                 }
             }
             assert_eq!(store.session(&existing.id).unwrap().mode, "plan");

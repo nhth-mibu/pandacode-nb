@@ -300,7 +300,7 @@ async fn prepare_team(app: &tauri::AppHandle, from: &str, start: &start::Start, 
     let (config, lead) = team_setup(app, profile_id.as_deref()).await?;
     let provider = lead.as_ref().map_or(start.provider.as_str(), |lead| lead.provider.as_str());
     crate::local_models::require_team_review(
-        provider, start.mode.as_deref().unwrap_or(crate::storage::default_permission_mode(&start.provider)), &config,
+        provider, start.mode.as_deref().unwrap_or(crate::storage::default_permission_mode(provider)), &config,
     )?;
     // From here the task is made, so a cancel arriving now is answered "too late".
     cancel.commit()?;
