@@ -6081,7 +6081,7 @@ mod tests {
         assert_eq!(task.model, source.model);
         assert_eq!(task.reasoning_effort.as_deref(), Some("high"));
         assert!(task.context_usage.is_none());
-        assert_eq!(task.mode, "full");
+        assert_eq!(task.mode, "auto");
         assert!(task.resume_id.is_none());
         fs::write(path.join("checkout.txt"), "worktree checkout").unwrap();
         {

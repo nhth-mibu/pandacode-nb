@@ -1,5 +1,6 @@
 import { keepActiveBootPromptFor } from './boot-prompt.ts';
 import type { ProviderId, Session } from './types';
+import { defaultMode } from './approval-modes';
 
 /* ⌘N's placeholder draft: a New task opens at once as an empty, focused composer (a placeholder session with a local id)
  * while create_session runs, and the created draft then takes its place. This is the state machine for that handoff; the
@@ -115,7 +116,7 @@ export function createPendingDrafts(deps: PendingDraftDeps) {
   /** Opens ⌘N's placeholder draft now: an empty, focused composer with the harness, model and effort the draft is created with. */
   function openPendingDraft(projectId: string, providerId: ProviderId, model: string, effort: string | null, retry?: RetryDraft): PendingDraft {
     const previousId = state.sessionId, now = Date.now();
-    const placeholder = { id: `${deps.prefix}${++pendingDraftCount}`, projectId, provider: providerId, model, mode: 'full', reasoningEffort: effort, draft: true, title: 'New conversation', status: 'idle', createdAt: now, updatedAt: now, archived: false, worktreePath: null, resumeId: null, lastResponseAt: null, lastPromptAt: null, pinned: false, sidebarOrder: null, contextUsage: null, taskStage: 'pending', taskDescription: '', completedAt: null } as Session;
+    const placeholder = { id: `${deps.prefix}${++pendingDraftCount}`, projectId, provider: providerId, model, mode: defaultMode(providerId), reasoningEffort: effort, draft: true, title: 'New conversation', status: 'idle', createdAt: now, updatedAt: now, archived: false, worktreePath: null, resumeId: null, lastResponseAt: null, lastPromptAt: null, pinned: false, sidebarOrder: null, contextUsage: null, taskStage: 'pending', taskDescription: '', completedAt: null } as Session;
     state.sessions = [placeholder, ...state.sessions];
     if (retry) {
       retryDrafts.delete(retry.id);

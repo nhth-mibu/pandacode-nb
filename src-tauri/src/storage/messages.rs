@@ -3,7 +3,7 @@
 use super::helpers::{json_text, optional_text};
 use super::schema_v38::settle_unfinished_tools;
 use super::sql::{IMPORTED_TASK_SQL, PROJECT_LINKS_SQL, PROMPT_ACTIVITY_SQL, SEARCH_TASKS_SQL, USER_TURNS_SQL};
-use super::{now, ContextUsage, LastFailedTurn, Message, MessagePage, Result, Session, Store, TaskLink, DEFAULT_PERMISSION_MODE, MAX_DISMISS_ERROR_IDS, SESSION_NOT_FOUND};
+use super::{now, ContextUsage, LastFailedTurn, Message, MessagePage, Result, Session, Store, TaskLink, MAX_DISMISS_ERROR_IDS, SESSION_NOT_FOUND};
 use rusqlite::types::ValueRef;
 use rusqlite::{params, OptionalExtension};
 
@@ -301,7 +301,7 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn import_task(&self, project_id: &str, provider: &str, model: &str, title: &str, resume_id: &str, reasoning_effort: Option<&str>, created_at: i64, entries: &[(&str, String, i64)]) -> Result<Session> {
         let transaction = self.db.unchecked_transaction().map_err(|e| e.to_string())?;
-        let task = self.create_session(project_id, provider, model, DEFAULT_PERMISSION_MODE)?;
+        let task = self.create_session(project_id, provider, model, super::default_permission_mode(provider))?;
         let title: String = title.chars().filter(|c| !c.is_control()).take(200).collect();
         let title = if title.trim().is_empty() { "Imported conversation".to_owned() } else { title.trim().to_owned() };
         let first = entries.first().map_or(created_at, |entry| entry.2).min(created_at.max(1));

@@ -1403,21 +1403,22 @@ test('keeps the saved approval behaviour and draft when saving a different mode 
   await expect(standard).toHaveAttribute('aria-checked', 'true');
 });
 
-test('starts new tasks with Full access and preserves deliberate permissions across harness changes', async ({ page }) => {
+test('starts new tasks with Approve for me and preserves deliberate permissions across harness changes', async ({ page }) => {
   const trigger = page.locator('#mode-picker-trigger');
   const menu = page.getByRole('dialog', { name: 'Permissions', exact: true });
   await expect(trigger).toHaveText('Standard');
   await page.locator('.new-task-button').click();
   await expect(newTaskHeading(page)).toBeVisible();
-  await expect(trigger).toHaveText('Full access');
-  await expect.poll(() => savedPermission(page)).toBe('full');
+  await expect(trigger).toHaveText('Approve for me');
+  await expect.poll(() => savedPermission(page)).toBe('review');
   await prompt(page).fill('Keep this draft while switching harnesses');
   for (const selection of [
-    { provider: 'Codex', id: 'codex', mode: 'full', label: 'Full access' },
+    // Approve for me follows the harness: Codex calls it `auto`.
+    { provider: 'Codex', id: 'codex', mode: 'auto', label: 'Approve for me' },
     { provider: 'Kimi Code', id: 'kimi', mode: 'plan', label: 'Plan mode' },
     { provider: 'Claude Code', id: 'claude', mode: 'ask', label: 'Standard' },
   ]) {
-    if (selection.mode !== 'full') {
+    if (selection.mode !== 'auto') {
       await trigger.click();
       await menu.getByRole('menuitemradio', { name: selection.mode === 'plan' ? 'Read only' : 'Standard', exact: true }).click();
     }
@@ -3389,11 +3390,11 @@ test('creates a worktree task under its original project with an icon and fresh 
   await expect(page.locator('.composer-local')).toHaveText('Worktree');
   await expect(page.locator('#welcome-project')).toBeDisabled();
   await expect.poll(() => savedSelection(page)).toEqual({ provider: 'claude', model: 'sonnet' });
-  await expect(page.locator('#mode-picker-trigger')).toHaveText('Full access');
+  await expect(page.locator('#mode-picker-trigger')).toHaveText('Approve for me');
   await expect(prompt(page)).toHaveValue('');
   expect(await previewProjectNames(page)).toEqual(projects);
   expect(await previewWorktreeTasks(page)).toEqual([expect.objectContaining({
-    id: taskId, projectId: 'project-1', title: 'New conversation', provider: 'claude', model: 'sonnet', mode: 'full',
+    id: taskId, projectId: 'project-1', title: 'New conversation', provider: 'claude', model: 'sonnet', mode: 'review',
     worktreePath: expect.any(String), resumeId: null,
   })]);
   await page.locator('.task-item[data-id="session-1"]').click();

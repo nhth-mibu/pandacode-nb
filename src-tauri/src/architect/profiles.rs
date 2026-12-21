@@ -284,7 +284,10 @@ pub(super) fn remember(
 }
 pub(super) fn apply_selection(store: &Store, sid: &str, selection: &ModelSelection) -> Result<()> {
     selection.validate()?;
-    store.db.execute("UPDATE sessions SET provider=?2,model=?3,reasoning_effort=?4,context_used_tokens=NULL,context_window=NULL WHERE id=?1",params![sid,selection.provider,selection.model,selection.reasoning_effort]).map_err(|e|e.to_string())?;
+    // "Approve for me" follows the harness: its mode id differs (Codex `auto`, Claude `review`).
+    let old: String = store.db.query_row("SELECT provider FROM sessions WHERE id=?1", [sid], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let (from, to) = (storage::default_permission_mode(&old), storage::default_permission_mode(&selection.provider));
+    store.db.execute("UPDATE sessions SET provider=?2,model=?3,reasoning_effort=?4,context_used_tokens=NULL,context_window=NULL,mode=CASE WHEN mode=?5 AND ?5<>'full' THEN ?6 ELSE mode END WHERE id=?1",params![sid,selection.provider,selection.model,selection.reasoning_effort,from,to]).map_err(|e|e.to_string())?;
     Ok(())
 }
 /// Called only by user-facing new-task entrypoints, inside their creation transaction.
@@ -357,7 +360,7 @@ fn create_task_with(
         project_id,
         provider,
         model,
-        mode.unwrap_or(storage::DEFAULT_PERMISSION_MODE),
+        mode.unwrap_or(storage::default_permission_mode(provider)),
     )?;
     if let Some((title, description)) = details {
         store.update_task_details(&task.id, title, description)?;

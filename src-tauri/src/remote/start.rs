@@ -778,7 +778,7 @@ pub(super) fn create_task(store: &crate::storage::Store, project: &str, start: &
     let mode = review_mode(provider, review_mode(&start.provider, start.mode.clone())?)?;
     if let Some(setup) = &default {
         crate::local_models::require_team_review(
-            provider, mode.as_deref().unwrap_or(crate::storage::DEFAULT_PERMISSION_MODE), &setup.config,
+            provider, mode.as_deref().unwrap_or(crate::storage::default_permission_mode(&start.provider)), &setup.config,
         )?;
     }
     let task = if start.team {
