@@ -409,6 +409,7 @@ let architectSetupCleanup: (() => void) | undefined;
 let jevTestCleanup: (() => void) | undefined;
 let jevTestRequest = 0;
 let architectSetupRequest = 0;
+/** One order for every open asked from outside the window (menu bar, launcher, Agents dock): the newest wins. */
 let overlayOpenRequest = 0;
 let jevDecisionsEnabled = false;
 function setJevAvailability(enabled: boolean): void {
@@ -926,7 +927,7 @@ function mountBootPrompt(): void {
 }
 // Design-system gallery (src/redesign/gallery.ts): browser preview only, with `?ds`.
 if (preview && new URLSearchParams(location.search).has('ds')) void import('./redesign/gallery').then(gallery => gallery.mountGallery());
-mountAgentsDock(document.querySelector<HTMLElement>('#agents-dock-host')!, { openTask: id => run((async () => { await reloadSessions(); await selectSession(id, true); })()) });
+mountAgentsDock(document.querySelector<HTMLElement>('#agents-dock-host')!, { openTask: id => run(openOverlayTask({ sessionId: id })) });
 // Local monitor HUD mounts in afterBootPaint so local-models-catalog stays out of the startup graph.
 publishSpringEasings();
 syncPulses();
@@ -7036,6 +7037,7 @@ function clearOpenSession(): void {
   design.resetThread();
 }
 async function selectProject(id: string): Promise<void> {
+  ++overlayOpenRequest; // An empty project leaves no thread open, so the generation alone would not stop a waiting menu bar pick.
   const first = listedSessions().find(s => s.projectId === id && !s.archived);
   if (first) { await selectSession(first.id); return; }
   // The departing thread saves its docked panel, never Full View's forced Design tab.
@@ -7159,7 +7161,7 @@ async function loadSessions({ reconcileStreams = false }: { reconcileStreams?: b
       } else if (state.sessionId && !selected && !deletedSessions.has(state.sessionId) && (reconciledIds.has(state.sessionId) || (reconcileStreams && selectedId === state.sessionId && detailResult.status === 'rejected'))) {
         const vanishedId = state.sessionId;
         subagents.forget(vanishedId); tilePages.delete(vanishedId); sendFirst.delete(vanishedId);
-        ++state.generation; ++overlayOpenRequest;
+        ++state.generation;
         closeMenus(); subagents.close(false); architectView?.close();
         clearOpenSession(); state.messages = []; state.messagesLoading = false; state.messagesError = '';
         state.attachments = []; state.hasOlder = false; state.boardPanel = false;
@@ -7210,7 +7212,7 @@ function removeDeletedSessions(ids: string[]): void {
     for (const imageId of sentImageCache.messageImageIds(state.messages)) sentImages.delete(imageId);
     wakeOpenTraces.clear(); mirroredRows.clear();
     design.leaveFullView();
-    ++state.generation; ++overlayOpenRequest;
+    ++state.generation;
     closeMenus(); subagents.close(false); architectView?.close();
     clearOpenSession(); state.messages = []; state.messagesLoading = false; state.messagesError = '';
     state.attachments = []; state.hasOlder = false; state.boardPanel = false;
@@ -7259,6 +7261,7 @@ async function addProject(path: string): Promise<void> {
     notify(`Opened ${projectTitle(added)}`); return;
   }
   design.leaveFullView(); leaveDraft(''); saveThreadPanel();
+  ++overlayOpenRequest; // As in selectProject.
   const generation = ++state.generation; activateProject(added.id, false); setProjectFilter(added.id); clearOpenSession(); restoreThreadPanel(); renderInspector(); state.messages = []; state.attachments = []; state.hasOlder = false;
   closeModal(); render(); if (generation !== state.generation) return; await refreshInspector();
   notify(`Opened ${projectTitle(added)}`);
@@ -12519,12 +12522,18 @@ function listenAfterBoot(): void {
     if (document.hasFocus()) markTraySeen(event.sessionId);
   }).then(() => undefined));
   // The menu bar item is the desktop's: a connected browser tab never follows it to another task.
+  // Main holds a menu bar selection until this listener is on (`tray_listener_ready`). While the task list loads,
+  // a newer menu bar, launcher or dock pick or a manual thread or project switch supersedes the pending selection. The open thread
+  // closing by itself (deleted, vanished) does not.
   if (!webMode) run((subscribe as (name: string, callback: (event: unknown) => void) => Promise<() => void>)('tray-open-session', sessionId => run((async () => {
     if (typeof sessionId !== 'string') return;
+    const request = ++overlayOpenRequest, initialGeneration = state.generation;
+    queuedOverlayTask = undefined;
     if (!state.sessions.some(s => s.id === sessionId)) await reloadSessions();
+    if (request !== overlayOpenRequest || (state.sessionId && state.generation !== initialGeneration)) return;
     if (state.view !== 'conversation') state.boardPanel = true;
     await selectSession(sessionId, true);
-  })())).then(() => undefined));
+  })())).then(() => call('tray_listener_ready').catch(error => console.warn('Could not report tray listener readiness', error))));
   run((subscribe as (name: string, callback: (event: { sessionId?: string } | null) => void) => Promise<() => void>)('progress-changed', event => progressPip?.refresh(event?.sessionId)).then(() => undefined));
   run((subscribe as (name: string, callback: typeof onColabRuntime) => Promise<() => void>)('colab-runtime', onColabRuntime).then(() => undefined));
   run(subscribe('simulator-changed', event => { if (!webMode && event?.show) openInspectorTab('simulator', false); void simulatorPanel?.refresh(); }).then(() => undefined));
@@ -12564,6 +12573,7 @@ type OverlayTask = { sessionId: string; workerId?: string; subagentId?: string }
 let overlayReady = false, queuedOverlayTask: OverlayTask | undefined, pendingDeepLink: Promise<string | null> | undefined;
 async function openOverlayTask(event: OverlayTask): Promise<void> {
   const request = ++overlayOpenRequest, initialGeneration = state.generation;
+  queuedOverlayTask = undefined;
   await reloadSessions();
   if (request !== overlayOpenRequest || initialGeneration !== state.generation) return;
   if (state.view !== 'conversation') state.boardPanel = true;
