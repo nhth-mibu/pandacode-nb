@@ -46,8 +46,26 @@ jobs:
               echo 'Upstream is already included.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              merge --no-edit FETCH_HEAD
+            bot=(-c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com')
+            if ! git "${bot[@]}" merge --no-edit FETCH_HEAD; then
+              conflicts=$(git diff --name-only --diff-filter=U)
+              # A lockfile conflict only means both sides changed dependencies: take upstream's
+              # lockfile and let Cargo add back what the fork's Cargo.toml still needs.
+              if [[ "$conflicts" == src-tauri/Cargo.lock ]]; then
+                git checkout --theirs src-tauri/Cargo.lock
+                cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 > /dev/null
+                git add src-tauri/Cargo.lock
+                git "${bot[@]}" commit --no-edit
+              else
+                {
+                  echo '### Upstream merge needs a person'
+                  echo 'These files conflict with fork changes (see docs in the fork-changes notes):'
+                  echo "$conflicts" | sed 's/^/- `/; s/$/`/'
+                } >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::Upstream merge conflicts: $(echo $conflicts)"
+                exit 1
+              fi
+            fi
             git bundle create "$RUNNER_TEMP/upstream.bundle" HEAD "^$GITHUB_SHA"
             echo 'sync=true' >> "$GITHUB_OUTPUT"
           fi
@@ -72,7 +90,7 @@ jobs:
         include: >-
           ${{ fromJSON(inputs.mode == 'release-mac'
             && '[{"os":"macos-15","triple":"aarch64-apple-darwin","asset":"macOS-arm64","ext":"dmg"}]'
-            || '[{"os":"windows-2025-vs2026","triple":"x86_64-pc-windows-msvc","asset":"Windows-x64-Portable","ext":"exe"},{"os":"ubuntu-26.04","triple":"x86_64-unknown-linux-gnu","asset":"Ubuntu-26.04-x64","ext":"deb"}]') }}
+            || '[{"os":"windows-2025-vs2026","triple":"x86_64-pc-windows-msvc","asset":"Windows-x64-Portable","ext":"zip"},{"os":"ubuntu-26.04","triple":"x86_64-unknown-linux-gnu","asset":"Ubuntu-26.04-x64","ext":"deb"}]') }}
     name: ${{ matrix.asset }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -133,24 +151,37 @@ jobs:
               }
             }
           } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $config -Encoding utf8
-          $bundleArgs = if ($env:FORMAT -eq 'exe') { @('--no-bundle') } else { @('--bundles', $env:FORMAT) }
+          $bundleArgs = if ($env:FORMAT -eq 'zip') { @('--no-bundle') } else { @('--bundles', $env:FORMAT) }
           $tauriArgs = @('build', '--config', $config, '--target', $env:TARGET) + $bundleArgs + @('--', '--profile', 'fast-release')
-          node node_modules/@tauri-apps/cli/tauri.js @tauriArgs
+          # The npm wrapper builds the engine helpers (pandacode-speech, and pandacode-profiler on arm64)
+          # and adds them to the bundle: the app runs them as separate programs beside itself.
+          node scripts/release/tauri.mjs @tauriArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $targetDir = Join-Path $env:CARGO_TARGET_DIR "$env:TARGET/fast-release"
-          $package = if ($env:FORMAT -eq 'exe') {
-            Get-Item -LiteralPath (Join-Path $targetDir 'pandacode.exe')
+          $package = if ($env:FORMAT -eq 'zip') {
+            # The portable app finds its helpers beside pandacode.exe, so ship them together.
+            $portable = Join-Path $env:RUNNER_TEMP 'portable'
+            [IO.Directory]::CreateDirectory($portable) | Out-Null
+            foreach ($name in @('pandacode.exe', 'pandacode-speech.exe')) {
+              Copy-Item -LiteralPath (Join-Path $targetDir $name) -Destination $portable
+            }
+            $zip = Join-Path $env:RUNNER_TEMP $env:ASSET
+            Compress-Archive -Path (Join-Path $portable '*') -DestinationPath $zip
+            Get-Item -LiteralPath $zip
           } else {
             Get-ChildItem -LiteralPath (Join-Path $targetDir "bundle/$env:FORMAT") -File -Filter "*.$env:FORMAT"
           }
           if (@($package).Count -ne 1 -or $package.Length -le 0) { throw 'Expected one nonempty release asset.' }
           [IO.Directory]::CreateDirectory((Join-Path $PWD 'fork-assets')) | Out-Null
           Copy-Item -LiteralPath $package.FullName -Destination "fork-assets/$env:ASSET"
-      - name: Verify the Windows portable executable
+      - name: Verify the Windows portable app
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $version = (& ".\fork-assets\$env:ASSET" --version | Out-String).Trim()
+          $portable = Join-Path $env:RUNNER_TEMP 'portable-check'
+          Expand-Archive -LiteralPath "fork-assets/$env:ASSET" -DestinationPath $portable
+          if (-not (Test-Path -LiteralPath (Join-Path $portable 'pandacode-speech.exe'))) { throw 'The speech helper is missing.' }
+          $version = (& (Join-Path $portable 'pandacode.exe') --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $version -ne "pandacode $env:VERSION") { throw "Unexpected version: $version" }
       - name: Verify the macOS disk image
         if: runner.os == 'macOS'
@@ -209,6 +240,8 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:release
+      # The Rust tests start the engine helpers, so build them first (as ci.yml does).
+      - run: npm run engines:build
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 
   promote-upstream:
