@@ -5,15 +5,17 @@ import { registerHooks } from 'node:module';
 // The pure parts of the updater: modes, when a downloaded update may restart the app, and what About says.
 const { readyToRestart, restartNow, downloadsOnItsOwn, parseUpdateMode, updatePrompt, describeUpdate, CHECK_EVERY, IDLE_BEFORE_RESTART } = await import('../src/app-updates-policy.ts');
 
-async function desktop(t, candidate = null, call = async () => false) {
+async function mockUpdater(t, configuration, call = async () => undefined, notify = () => {}) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_000_000 });
   const globals = {
     window: { setTimeout, clearTimeout, setInterval: t.mock.fn(setInterval), clearInterval },
     localStorage: { getItem: () => null, setItem() {} },
-    addEventListener(name, listener) { if (name === "keydown") window.input = listener; }, candidate,
-    // NB reads one update configuration instead of app_update_install_supported alone.
-    updaterCall: (command, args) => command !== 'app_update_config' ? call(command, args) : (async () =>
-      (await call(command, args)) || { checkSupported: true, upstreamOnly: false, installSupported: Boolean(await call('app_update_install_supported', {})), releasesUrl: null })(),
+    addEventListener(name, listener) { if (name === 'keydown') globalThis.window.input = listener; },
+    updaterCall: t.mock.fn((command, args) => command === 'app_update_config' ? Promise.resolve(configuration) : call(command, args)),
+    updaterCheck: t.mock.fn(async () => {
+      if (!configuration.checkSupported) throw new Error('Updater does not have any endpoints set.');
+      return null;
+    }),
   };
   for (const [key, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -22,10 +24,10 @@ async function desktop(t, candidate = null, call = async () => false) {
   }
   const stubs = {
     './bridge': 'export const nativeDesktop = true, preview = false, call = (...args) => globalThis.updaterCall(...args);',
+    './project-links': 'export const PROJECT_LINKS = { releases: "https://github.com/aicodeking/pandacode/releases" };',
+    '@tauri-apps/plugin-updater': 'export const check = () => globalThis.updaterCheck();',
     '@tauri-apps/api/app': 'export const getVersion = async () => "1";',
     '@tauri-apps/api/core': 'export class Channel {}',
-    './project-links': 'export const PROJECT_LINKS = { releases: "https://github.com/aicodeking/pandacode/releases" };',
-    '@tauri-apps/plugin-updater': 'export const check = async () => globalThis.candidate;',
   };
   const hooks = registerHooks({
     resolve(name, context, next) {
@@ -38,9 +40,16 @@ async function desktop(t, candidate = null, call = async () => false) {
   });
   t.after(() => hooks.deregister());
   const { startAppUpdates } = await import('../src/app-updates.ts');
-  const updates = startAppUpdates({ busy: () => false, notify: () => assert.fail('unexpected notification') });
-  // Let the update configuration land first: NB's checks wait for it.
-  await new Promise(resolve => setImmediate(resolve));
+  const updates = startAppUpdates({ busy: () => false, notify });
+  return { updates, ...globals };
+}
+
+/** A regular (not upstream-only) desktop build whose updater finds `candidate`. */
+async function desktop(t, candidate = null, call = async () => false) {
+  const installSupported = await call('app_update_install_supported') === true;
+  const { updates, updaterCheck } = await mockUpdater(t, { checkSupported: true, upstreamOnly: false, installSupported, releasesUrl: null }, call,
+    () => assert.fail('unexpected notification'));
+  updaterCheck.mock.mockImplementation(async () => candidate);
   return updates;
 }
 
@@ -116,12 +125,11 @@ test('the idle automatic updater sleeps between release checks', async t => {
 
 test('NB checks upstream on schedule and opens release notes without installing', async t => {
   const releasesUrl = 'https://github.com/nhth-mibu/pandacode-nb/releases';
-  const update = { rid: 3, version: '0.3.195', close: t.mock.fn(), download: t.mock.fn(), install: t.mock.fn() };
-  const calls = [];
-  const updates = await desktop(t, update, async (command, args) => {
-    calls.push([command, args]);
-    if (command === 'app_update_config') return { checkSupported: true, upstreamOnly: true, installSupported: false, releasesUrl };
+  const { updates, updaterCall, updaterCheck } = await mockUpdater(t, {
+    checkSupported: true, upstreamOnly: true, installSupported: false, releasesUrl,
   });
+  const update = { version: '0.3.195', close: t.mock.fn(), download: t.mock.fn(), install: t.mock.fn() };
+  updaterCheck.mock.mockImplementation(async () => update);
   assert.equal(updates.mode, 'notify');
   t.mock.timers.tick(30_000);
   assert.equal(updates.state.kind, 'checking');
@@ -131,30 +139,31 @@ test('NB checks upstream on schedule and opens release notes without installing'
   assert.equal(updatePrompt(updates.state, false, '0.3.195'), null);
   assert.equal(updates.releasesUrl, releasesUrl);
   await updates.openReleases();
-  assert.deepEqual(calls.at(-1), ['open_external_url', { url: 'https://github.com/aicodeking/pandacode/releases/tag/v0.3.195' }]);
+  assert.deepEqual(updaterCall.mock.calls.at(-1).arguments, ['open_external_url', {
+    url: 'https://github.com/aicodeking/pandacode/releases/tag/v0.3.195',
+  }]);
   await updates.restart();
-  assert.equal(calls.some(([command]) => command === 'app_update_download' || command === 'app_update_install'), false);
+  assert.equal(update.download.mock.callCount(), 0);
+  assert.equal(update.install.mock.callCount(), 0);
   assert.equal(update.close.mock.callCount(), 1);
   updates.setMode('off');
-  const last = updates.state;
   t.mock.timers.tick(CHECK_EVERY);
-  assert.equal(updates.state, last);
+  assert.equal(updaterCheck.mock.callCount(), 1);
 });
 
 test('builds without an updater endpoint direct users to their own releases', async t => {
   const releasesUrl = 'https://github.com/nhth-mibu/pandacode-nb/releases';
-  const calls = [];
-  const updates = await desktop(t, { rid: 4, version: '9' }, async (command, args) => {
-    calls.push([command, args]);
-    if (command === 'app_update_config') return { checkSupported: false, upstreamOnly: false, installSupported: false, releasesUrl };
+  const { updates, updaterCall, updaterCheck } = await mockUpdater(t, {
+    checkSupported: false, installSupported: false, releasesUrl,
   });
   t.mock.timers.tick(CHECK_EVERY);
   await updates.check();
   assert.equal(updates.state.kind, 'manual', describeUpdate(updates.state, updates.mode));
   assert.equal(describeUpdate(updates.state, updates.mode), 'Download updates from GitHub Releases.');
+  assert.equal(updaterCheck.mock.callCount(), 0);
   assert.equal(updates.releasesUrl, releasesUrl);
   await updates.openReleases();
-  assert.deepEqual(calls.at(-1), ['open_external_url', { url: releasesUrl }]);
+  assert.deepEqual(updaterCall.mock.calls.at(-1).arguments, ['open_external_url', { url: releasesUrl }]);
 });
 
 test('a downloaded update restarts only when no agent works and the user stepped away', () => {

@@ -360,9 +360,7 @@ pub fn app_update_config(app: tauri::AppHandle) -> AppUpdateConfig {
     AppUpdateConfig {
         check_supported,
         upstream_only,
-        install_supported: check_supported
-            && !upstream_only
-            && install_supported_here(),
+        install_supported: check_supported && !upstream_only && install_supported_now(),
         releases_url,
     }
 }
@@ -392,11 +390,8 @@ pub(crate) fn install_blocked() -> bool {
 }
 
 fn install_supported_now() -> bool {
-    !INSTALL_BLOCKED.load(Ordering::SeqCst) && install_supported_here()
-}
-
-fn install_supported_here() -> bool {
-    targets::install_supported(
+    !INSTALL_BLOCKED.load(Ordering::SeqCst)
+        && targets::install_supported(
         std::env::consts::OS,
         tauri::utils::platform::current_exe().ok().as_deref(),
         std::env::var_os("APPIMAGE").as_deref(),
