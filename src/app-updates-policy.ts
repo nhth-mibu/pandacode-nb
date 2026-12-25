@@ -44,14 +44,21 @@ export function restartNow(mode: UpdateMode, approved: boolean, busy: boolean, l
   return approved || (mode === 'automatic' && readyToRestart(busy, lastInput, now));
 }
 
+/** A version as people read it: "0.3.199-nb.36" shows as "0.3.199 (NB build 36)". Any other
+ * string (an upstream release) is returned unchanged. */
+export function displayVersion(version: string): string {
+  const build = /^(\d+\.\d+\.\d+)-nb\.(\d+)$/.exec(version);
+  return build ? `${build[1]} (NB build ${build[2]})` : version;
+}
+
 /** The status-bar prompt for a state: Install and restart for a found update (unless
  * dismissed with Later), Restart to update once downloaded. Null hides it. */
 export function updatePrompt(state: UpdateState, installable: boolean, dismissed: string | null): { label: string; title: string; later: boolean } | null {
   switch (state.kind) {
     case 'upstream':
       return state.version === dismissed ? null : {
-        label: `Upstream ${state.version} available`,
-        title: 'View the upstream PandaCode release on GitHub.',
+        label: `${displayVersion(state.version)} available`,
+        title: 'View the PandaCode NB releases on GitHub.',
         later: true,
       };
     case 'available':
@@ -70,7 +77,7 @@ export function describeUpdate(state: UpdateState, mode: UpdateMode, now = Date.
   switch (state.kind) {
     case 'off': return 'Updates are installed by the desktop app.';
     case 'manual': return 'Download updates from GitHub Releases.';
-    case 'upstream': return `PandaCode ${state.version} is available upstream. Merge and rebuild to update this fork.`;
+    case 'upstream': return `PandaCode ${displayVersion(state.version)} is available. Open the NB releases page to update this build.`;
     case 'checking': return 'Checking GitHub Releases…';
     case 'current': { const minutes = Math.round((now - state.checkedAt) / 60_000); return `Up to date · checked ${minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : `${Math.round(minutes / 60)}h ago`}`; }
     case 'available': return installable ? `PandaCode ${state.version} is available.` : `PandaCode ${state.version} is available. Updates for this copy are installed by its package or a new AppImage.`;

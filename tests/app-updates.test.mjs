@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 // The pure parts of the updater: modes, when a downloaded update may restart the app, and what About says.
-const { readyToRestart, restartNow, downloadsOnItsOwn, parseUpdateMode, updatePrompt, describeUpdate, CHECK_EVERY, IDLE_BEFORE_RESTART } = await import('../src/app-updates-policy.ts');
+const { readyToRestart, restartNow, downloadsOnItsOwn, parseUpdateMode, updatePrompt, describeUpdate, displayVersion, CHECK_EVERY, IDLE_BEFORE_RESTART } = await import('../src/app-updates-policy.ts');
 
 async function mockUpdater(t, configuration, call = async () => undefined, notify = () => {}) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_000_000 });
@@ -123,25 +123,23 @@ test('the idle automatic updater sleeps between release checks', async t => {
   assert.equal(updates.state, last);
 });
 
-test('NB checks upstream on schedule and opens release notes without installing', async t => {
+test('NB checks its feed on schedule and opens its own releases page without installing', async t => {
   const releasesUrl = 'https://github.com/nhth-mibu/pandacode-nb/releases';
   const { updates, updaterCall, updaterCheck } = await mockUpdater(t, {
     checkSupported: true, upstreamOnly: true, installSupported: false, releasesUrl,
   });
-  const update = { version: '0.3.195', close: t.mock.fn(), download: t.mock.fn(), install: t.mock.fn() };
+  const update = { version: '0.3.200-nb.40', close: t.mock.fn(), download: t.mock.fn(), install: t.mock.fn() };
   updaterCheck.mock.mockImplementation(async () => update);
   assert.equal(updates.mode, 'notify');
   t.mock.timers.tick(30_000);
   assert.equal(updates.state.kind, 'checking');
   await updates.check();
-  assert.deepEqual(updates.state, { kind: 'upstream', version: '0.3.195' });
-  assert.match(updatePrompt(updates.state, false, null).label, /Upstream 0.3.195/);
-  assert.equal(updatePrompt(updates.state, false, '0.3.195'), null);
+  assert.deepEqual(updates.state, { kind: 'upstream', version: '0.3.200-nb.40' });
+  assert.equal(updatePrompt(updates.state, false, null).label, '0.3.200 (NB build 40) available');
+  assert.equal(updatePrompt(updates.state, false, '0.3.200-nb.40'), null);
   assert.equal(updates.releasesUrl, releasesUrl);
   await updates.openReleases();
-  assert.deepEqual(updaterCall.mock.calls.at(-1).arguments, ['open_external_url', {
-    url: 'https://github.com/aicodeking/pandacode/releases/tag/v0.3.195',
-  }]);
+  assert.deepEqual(updaterCall.mock.calls.at(-1).arguments, ['open_external_url', { url: releasesUrl }]);
   await updates.restart();
   assert.equal(update.download.mock.callCount(), 0);
   assert.equal(update.install.mock.callCount(), 0);
@@ -220,5 +218,19 @@ test('About explains each state in one line', () => {
   assert.equal(describeUpdate({ kind: 'idle' }, 'notify'), 'Checks GitHub Releases automatically.');
   assert.match(describeUpdate({ kind: 'available', version: '0.3.1' }, 'automatic', now, false), /installed by its package or a new AppImage/);
   assert.match(describeUpdate({ kind: 'error', message: 'offline' }, 'automatic'), /offline$/);
+});
+
+test('an NB build number reads as NB build, and other versions stay as they are', () => {
+  assert.equal(displayVersion('0.3.199-nb.36'), '0.3.199 (NB build 36)');
+  assert.equal(displayVersion('0.3.199'), '0.3.199');
+  assert.equal(displayVersion('0.4.0-beta.1'), '0.4.0-beta.1');
+  assert.equal(describeUpdate({ kind: 'available', version: '0.3.200-nb.40' }, 'automatic', 0, true), 'PandaCode 0.3.200-nb.40 is available.');
+  assert.equal(describeUpdate({ kind: 'upstream', version: '0.3.200-nb.40' }, 'notify'), 'PandaCode 0.3.200 (NB build 40) is available. Open the NB releases page to update this build.');
+  assert.equal(describeUpdate({ kind: 'available', version: '0.3.1' }, 'automatic', 0, true), 'PandaCode 0.3.1 is available.');
+});
+
+test('the header prompt and About never say upstream for an NB build', () => {
+  assert.doesNotMatch(updatePrompt({ kind: 'upstream', version: '0.3.200-nb.40' }, false, null).title, /upstream/i);
+  assert.doesNotMatch(describeUpdate({ kind: 'upstream', version: '0.3.200-nb.40' }, 'notify'), /upstream/i);
 });
 

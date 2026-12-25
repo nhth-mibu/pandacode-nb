@@ -12,7 +12,7 @@ import { call, nativeDesktop, preview } from './bridge';
 import { CHECK_EVERY, downloadsOnItsOwn, parseUpdateMode, restartNow, updatePrompt, type UpdateMode, type UpdateState } from './app-updates-policy';
 import { PROJECT_LINKS } from './project-links';
 import { errorText } from './error-text';
-export { describeUpdate, type UpdateMode, type UpdateState } from './app-updates-policy';
+export { describeUpdate, displayVersion, type UpdateMode, type UpdateState } from './app-updates-policy';
 
 export interface UpdatesHost {
   /** True while any agent is working; installing waits for it to finish. */
@@ -150,10 +150,7 @@ export function startAppUpdates(host: UpdatesHost): AppUpdates {
 
   async function openReleases(): Promise<void> {
     await known;
-    const url = state.kind === 'upstream'
-      ? `${PROJECT_LINKS.releases}/tag/v${encodeURIComponent(state.version)}`
-      : releasesUrl();
-    try { await call('open_external_url', { url }); }
+    try { await call('open_external_url', { url: releasesUrl() }); }
     catch (cause) { (host.notifyError ?? host.notify)(`Couldn’t open the release page: ${message(cause)}`); }
   }
 

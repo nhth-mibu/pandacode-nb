@@ -98,6 +98,7 @@ jobs:
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
       VERSION: ${{ needs.source.outputs.version }}
       ASSET: PandaCode-NB-${{ needs.source.outputs.version }}-${{ matrix.asset }}.${{ matrix.ext }}
+      FEED: latest-${{ matrix.asset }}.json
       TARGET: ${{ matrix.triple }}
       FORMAT: ${{ matrix.ext }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
@@ -142,9 +143,15 @@ jobs:
         run: |
           $config = Join-Path $env:RUNNER_TEMP 'fork-tauri.json'
           @{
+            # The build number makes each NB build newer than the one before it, so the updater sees it.
+            version = "$env:VERSION-nb.$env:GITHUB_RUN_NUMBER"
             bundle = @{ createUpdaterArtifacts = $false }
             plugins = @{
-              # Keep the upstream latest.json endpoint for notifications only.
+              # The fork's own update feed (written by the release job), never the upstream latest.json.
+              updater = @{
+                endpoints = @("$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/nb-feed/$env:FEED")
+              }
+              # Reports a newer release and links to this fork's releases page; never installs.
               pandacodeUpdates = @{
                 upstreamOnly = $true
                 releasesUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases"
@@ -307,3 +314,30 @@ jobs:
           gh release create "$tag" "${assets[@]}" "${latest[@]}" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "$title" \
             --notes "This is a fork of PandaCode. Credit to aicodeking and the PandaCode contributors. [Original PandaCode repository](https://github.com/aicodeking/pandacode). Built from commit $SOURCE_SHA."
+          # The update feed: one latest-<asset>.json per asset this run published, so a macOS-only run
+          # leaves the Windows and Linux files alone. Each build's endpoint names its own file.
+          feed="$RUNNER_TEMP/nb-feed"
+          mkdir -p "$feed"
+          built="$VERSION-nb.$GITHUB_RUN_NUMBER"
+          pub_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          for asset in "${assets[@]}"; do
+            name=$(basename "$asset")
+            key=${name#PandaCode-NB-"$VERSION"-}
+            key=${key%.*}
+            case "$key" in
+              macOS-arm64) platform=darwin-aarch64 ;;
+              Windows-x64-Portable) platform=windows-x86_64 ;;
+              Ubuntu-26.04-x64) platform=linux-x86_64 ;;
+              *) echo "::error::No update feed platform for $key"; exit 1 ;;
+            esac
+            # The download is never fetched by this copy (upstreamOnly), so the signature is a placeholder.
+            jq -n --arg version "$built" --arg pub_date "$pub_date" --arg platform "$platform" \
+              --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$name" \
+              '{version: $version, pub_date: $pub_date, platforms: {($platform): {url: $url, signature: "nb-feed-check-only"}}}' \
+              > "$feed/latest-$key.json"
+          done
+          if ! gh release view nb-feed --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create nb-feed --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --latest=false \
+              --title 'PandaCode NB update feed' --notes 'Update checks for PandaCode NB read the latest-*.json files here. Each release run replaces only the files for the platforms it published.'
+          fi
+          gh release upload nb-feed "$feed"/latest-*.json --repo "$GITHUB_REPOSITORY" --clobber

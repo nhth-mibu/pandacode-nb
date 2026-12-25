@@ -1,6 +1,6 @@
 import { call, preview, webMode } from './bridge';
 import { icon } from './dom';
-import { appUpdates, describeUpdate, type UpdateMode } from './app-updates';
+import { appUpdates, describeUpdate, displayVersion, type UpdateMode } from './app-updates';
 import { PROJECT_LINKS } from './project-links';
 
 const link = (label: string, url: string) =>
@@ -33,7 +33,7 @@ export function mountAboutSettings(host: HTMLElement): () => void {
   notices?.addEventListener('click', openNotices);
   if (version) {
     appVersion()
-      .then(value => { if (!disposed) version.textContent = `Version ${value}`; })
+      .then(value => { if (!disposed) version.textContent = `Version ${displayVersion(value)}`; })
       .catch(() => { if (!disposed) version.textContent = 'Version unavailable'; });
   }
   return () => { disposed = true; cleanupUpdates(); notices?.removeEventListener('click', openNotices); };
@@ -67,7 +67,7 @@ function mountUpdates(host: HTMLElement): () => void {
     releases.dataset.url = updates.releasesUrl;
     if (updates.upstreamOnly) {
       modeSelect.querySelector('option[value="automatic"]')?.remove();
-      modeRow.querySelector('small')!.textContent = 'Notify me checks upstream PandaCode releases at launch and every six hours.';
+      modeRow.querySelector('small')!.textContent = 'Notify me checks PandaCode NB releases at launch and every six hours.';
       releases.innerHTML = `NB releases${icon('forward')}`;
     }
     modeRow.hidden = state.kind === 'manual';
@@ -75,7 +75,7 @@ function mountUpdates(host: HTMLElement): () => void {
     const restartable = updates.installable && (state.kind === 'ready' || state.kind === 'available');
     action.hidden = state.kind === 'manual' || state.kind === 'downloading' || state.kind === 'installing';
     action.disabled = state.kind === 'checking';
-    action.textContent = state.kind === 'upstream' ? 'View upstream release'
+    action.textContent = state.kind === 'upstream' ? 'View NB release'
       : restartable ? (state.kind === 'ready' ? 'Restart now' : 'Install') : 'Check now';
   };
   const click = () => {
