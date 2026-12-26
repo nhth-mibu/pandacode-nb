@@ -345,6 +345,28 @@ test('dropped items that cannot be attached go into the prompt as paths', async 
   await expect(page.locator('#toast')).not.toContainText('No readable text');
 });
 
+test('picker-chosen files that cannot be read go into the prompt as quoted paths', async ({ page }) => {
+  await page.route('**/src/preview.ts*', async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const marker = /export function samplePick\([^)]*\)\s*\{[^}]*\}/;
+    expect(source).toMatch(marker);
+    await route.fulfill({ response, body: source.replace(marker, `export function samplePick(kind) {
+      return kind === 'folder' ? ['/Users/you/Projects/orbit-design'] : ['/Users/you/Downloads/My Archive.zip'];
+    }`) });
+  });
+  await page.goto('/');
+  await expect(page.locator('.task-item.selected')).toHaveAttribute('data-id', 'session-1');
+  await expect(prompt(page)).toBeEnabled();
+  await prompt(page).fill('Look at');
+  await attachButton(page).click();
+  await attachMenu(page).getByRole('menuitem', { name: /Attach files…/ }).click();
+  await expect(chips(page)).toHaveCount(0);
+  await expect(prompt(page)).toHaveValue('Look at "/Users/you/Downloads/My Archive.zip"');
+  await expect(page.locator('#toast')).toContainText('Inserted path for My Archive.zip');
+  await expect(page.locator('#toast')).not.toContainText('No readable text');
+});
+
 /** A real-shaped file drop: the DOM event carries File objects and no paths. */
 async function dropFile(page: Page, name: string): Promise<void> {
   await page.evaluate(name => {

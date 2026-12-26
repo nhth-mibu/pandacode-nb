@@ -442,7 +442,7 @@ export function mountPromptAttachments(host: AttachmentsHost) {
       await track(taskId, async work => {
         if (choice === 'folder') { const path = await chooseAttachmentFolder(); if (path) await attachPathsFor(work, [path], 'folder', false); return; }
         const paths = await chooseAttachments();
-        if (paths.length) await attachPathsFor(work, paths, 'files', false);
+        if (paths.length) await attachPathsFor(work, paths, 'files', true);
       });
     });
   }
