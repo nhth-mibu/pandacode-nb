@@ -127,6 +127,9 @@ than running under another policy. Codex's own agent review is its `auto` choice
 No other harness can represent it: the menu does not offer it, a task that
 still holds it after a harness switch shows it disabled with the reason, and
 `review_supported` in `providers.rs` refuses to start the run.
+In this mode, `pandacode_open_browser` and `pandacode_read_browser` run without a
+PandaCode approval card; `pandacode_browser_click` and `pandacode_browser_type`
+still ask.
 
 ## Plan mode investigation
 

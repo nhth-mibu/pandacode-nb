@@ -528,7 +528,12 @@ impl Protocol {
             }
         } else {
             protected
-                && (self.config.mode != "full"
+                && ((self.config.mode != "full"
+                    && !mcp_host::approve_for_me_allows_host_tool(
+                        &self.config.provider,
+                        &self.config.mode,
+                        &call.tool,
+                    ))
                     || always_ask.is_some()
                     || asks_in_full_mode(&self.config.session_id, &call.tool, &call.arguments))
         };
@@ -2245,6 +2250,66 @@ done
             .unwrap()
             .unwrap();
         assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn approve_for_me_codex_dynamic_tools_skip_prompt_only_for_open_and_read_browser() {
+        let browser_tools = [
+            ("pandacode_open_browser", json!({"url":"https://example.test/"})),
+            ("pandacode_read_browser", json!({})),
+            ("pandacode_browser_click", json!({"selector":"#ok"})),
+            ("pandacode_browser_type", json!({"selector":"#name","text":"hi"})),
+        ];
+        let catalog = ToolHost {
+            tools: browser_tools
+                .iter()
+                .map(|(name, _)| json!({"type":"function","name":name,"description":"browser","inputSchema":{"type":"object"}}))
+                .collect(),
+            approval_tools: browser_tools.iter().map(|(name, _)| (*name).into()).collect(),
+            handler: Arc::new(|_, args| Box::pin(async move { Ok(args) })),
+        };
+        for (provider, mode, expect_skip_open_read, expect_all_allow, expect_plan_deny) in [
+            ("codex", "auto", true, false, false),
+            ("claude", "review", true, false, false),
+            ("codex", "ask", false, false, false),
+            ("claude", "auto", false, false, false),
+            ("codex", "review", false, false, false),
+            ("claude", "ask", false, false, false),
+            ("codex", "plan", false, false, true),
+            ("codex", "full", true, true, false),
+        ] {
+            for (tool, args) in &browser_tools {
+                let mut cfg = super::super::tests::config(provider);
+                cfg.mode = mode.into();
+                let mut p = Protocol::new(cfg);
+                p.host = Some(HostTools::new(catalog.clone()).unwrap());
+                p.remote_id = "thread".into();
+                p.turn_id = "turn".into();
+                let mut req = request();
+                req["params"]["tool"] = json!(tool);
+                req["params"]["arguments"] = args.clone();
+                let mut step = Step::default();
+                p.host_tool_request_with_checks(
+                    req,
+                    &mut step,
+                    |_, _, _| PlanDesignToolPolicy::Deny,
+                    |_| Some(mcp_host::LiveAgentState::default()),
+                );
+                let is_open_read = matches!(*tool, "pandacode_open_browser" | "pandacode_read_browser");
+                let expected_allow = expect_all_allow || (expect_skip_open_read && is_open_read);
+                if expected_allow {
+                    assert_eq!(step.calls.len(), 1, "{provider} {mode} {tool} should run");
+                    assert!(step.events.is_empty(), "{provider} {mode} {tool} should not prompt");
+                } else if expect_plan_deny {
+                    assert!(step.calls.is_empty(), "{provider} {mode} {tool} should deny in plan");
+                    assert!(step.events.is_empty(), "{provider} {mode} {tool} should not prompt in plan");
+                    assert!(step.write[0].to_string().contains("unavailable in Plan mode"));
+                } else {
+                    assert!(step.calls.is_empty(), "{provider} {mode} {tool} should prompt");
+                    assert_eq!(step.events.iter().filter(|e| e.kind == "approval").count(), 1, "{provider} {mode} {tool}");
+                }
+            }
+        }
     }
 }
 

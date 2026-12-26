@@ -4408,6 +4408,11 @@ impl Protocol {
                             acp::is_plan_delegated_host_tool(bare)
                         } else {
                             self_scoped_host_tool(bare)
+                                || mcp_host::approve_for_me_allows_host_tool(
+                                    &self.config.provider,
+                                    &self.config.mode,
+                                    bare,
+                                )
                         }
                     }) && self.mcp_tool_names.contains(&name)
                     {
@@ -8205,6 +8210,46 @@ echo --include-hook-events
                     } else {
                         assert!(step.write.is_empty());
                         assert!(step.events.iter().any(|e| e.kind == "approval"));
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn claude_approve_for_me_delegates_only_open_and_read_browser_permissions() {
+        let browser_tools = [
+            "pandacode_open_browser",
+            "pandacode_read_browser",
+            "pandacode_browser_click",
+            "pandacode_browser_type",
+        ];
+        for (provider, mode, expect_open_read_allow) in [
+            ("claude", "review", true),
+            ("glm", "review", true),
+            ("mimo", "review", true),
+            ("alibaba", "review", true),
+            ("claude", "auto", false),
+            ("claude", "ask", false),
+            ("claude", "plan", false),
+        ] {
+            for bare in browser_tools {
+                let full_name = format!("mcp__pandacode_architect__{bare}");
+                for registered in [true, false] {
+                    let mut cfg = config(provider);
+                    cfg.mode = mode.into();
+                    let mut p = Protocol::new(cfg);
+                    if registered {
+                        p.mcp_tool_names.insert(full_name.clone());
+                    }
+                    let input = json!({});
+                    let step = p.receive(json!({"type":"control_request","request_id":"browser-permission","request":{"subtype":"can_use_tool","tool_name":full_name,"input":input}})).unwrap();
+                    let is_open_read = matches!(bare, "pandacode_open_browser" | "pandacode_read_browser");
+                    if registered && expect_open_read_allow && is_open_read {
+                        assert!(step.events.is_empty(), "{provider} {mode} {bare}");
+                        assert_eq!(step.write[0]["response"]["response"]["behavior"], "allow");
+                    } else {
+                        assert!(step.write.is_empty(), "{provider} {mode} {bare} registered={registered}");
+                        assert!(step.events.iter().any(|e| e.kind == "approval"), "{provider} {mode} {bare} registered={registered}");
                     }
                 }
             }

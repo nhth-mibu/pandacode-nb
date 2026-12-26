@@ -329,7 +329,7 @@ impl Server {
         portable: bool,
     ) -> Result<Option<Self>, String> {
         let required = host.tools.iter().any(|tool| !optional_transport_tool(tool["name"].as_str().unwrap_or_default()));
-        match Self::start_with_approvals_named_portable(server_name_for(provider, &session_id), host, session_id, sink, mode, portable).await {
+        match Self::start_with_approvals_named_portable(server_name_for(provider, &session_id), provider, host, session_id, sink, mode, portable).await {
             Ok(server) => Ok(Some(server)),
             Err(_) if !required => Ok(None),
             Err(error) => Err(error),
@@ -350,7 +350,7 @@ impl Server {
     pub(super) fn rebind(&self, host: ToolHost, session_id: String, sink: Sink, mode: &str) -> Result<(), String> {
         host_tools::HostTools::new(host.clone())?;
         let previous = self.current();
-        let next = Arc::new(Context::new(previous.authority.clone(), previous.authorization.clone(), host, session_id, sink, mode, previous.portable));
+        let next = Arc::new(Context::new(previous.authority.clone(), previous.authorization.clone(), host, session_id, sink, mode, previous.portable).with_provider(&previous.provider));
         next.client_timeout_secs.store(previous.client_timeout_secs.load(Ordering::Relaxed), Ordering::Relaxed);
         *self.context.write().map_err(|_| "Agent tools are unavailable".to_string())? = next;
         Ok(())
@@ -374,7 +374,7 @@ impl Server {
         sink: Sink,
         mode: &str,
     ) -> Result<Self, String> {
-        Self::start_with_approvals_named_portable(SERVER_NAME.to_owned(), host, session_id, sink, mode, false).await
+        Self::start_with_approvals_named_portable(SERVER_NAME.to_owned(), "claude", host, session_id, sink, mode, false).await
     }
     #[cfg(test)]
     pub(super) async fn start_with_approvals_portable(
@@ -384,10 +384,11 @@ impl Server {
         mode: &str,
         portable: bool,
     ) -> Result<Self, String> {
-        Self::start_with_approvals_named_portable(SERVER_NAME.to_owned(), host, session_id, sink, mode, portable).await
+        Self::start_with_approvals_named_portable(SERVER_NAME.to_owned(), "claude", host, session_id, sink, mode, portable).await
     }
     async fn start_with_approvals_named_portable(
         server_name: String,
+        provider: &str,
         host: ToolHost,
         session_id: String,
         sink: Sink,
@@ -410,7 +411,7 @@ impl Server {
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
-        let context = Arc::new(std::sync::RwLock::new(Arc::new(Context::new(authority.clone(), format!("Bearer {token}"), host, session_id, sink, mode, portable))));
+        let context = Arc::new(std::sync::RwLock::new(Arc::new(Context::new(authority.clone(), format!("Bearer {token}"), host, session_id, sink, mode, portable).with_provider(provider))));
         let server_context = context.clone();
         let root = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let server_root = root.clone();
@@ -812,6 +813,12 @@ pub(super) fn is_plan_safe_host_call(tool: &str, args: &Value) -> bool {
             && !crate::design::requires_approval(tool, args))
 }
 
+pub(super) fn approve_for_me_allows_host_tool(provider: &str, mode: &str, tool: &str) -> bool {
+    matches!(tool, "pandacode_open_browser" | "pandacode_read_browser")
+        && ((mode == "review" && matches!(provider, "claude" | "glm" | "mimo" | "alibaba"))
+            || (provider == "codex" && mode == "auto"))
+}
+
 pub(super) fn live_agent_refusal(
     live: Option<LiveAgentState>,
     name: &str,
@@ -854,6 +861,7 @@ struct Context {
     sink: Sink,
     calls: Semaphore,
     active: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
+    provider: String,
     mode: String,
     approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
     /// Serve `schema::portable_tools` in `tools/list`; the full catalog still validates calls.
@@ -872,11 +880,17 @@ impl Context {
             calls: Semaphore::new(host_tools::MAX_CALLS),
             client_timeout_secs: AtomicU64::new(DEFAULT_MCP_CLIENT_TIMEOUT.as_secs()),
             active: Mutex::new(HashMap::new()),
+            provider: String::new(),
             mode: mode.into(),
             approvals: Mutex::new(HashMap::new()),
             portable,
             portable_noted: AtomicBool::new(false),
         }
+    }
+
+    fn with_provider(mut self, provider: &str) -> Self {
+        self.provider = provider.into();
+        self
     }
 
     /// A request line fit for a log: the bearer token removed, control characters dropped, bounded.
@@ -1412,7 +1426,8 @@ impl Context {
                 }
             }
         } else if !approval_required
-            || (self.mode == "full"
+            || ((self.mode == "full"
+                || approve_for_me_allows_host_tool(&self.provider, &self.mode, name))
                 && always_ask.is_none()
                 && !host_tools::asks_in_full_mode(&self.session_id, name, args))
         {
@@ -4145,6 +4160,92 @@ else:
                 2,
                 "native and MCP tool events must not duplicate"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn approve_for_me_skips_prompt_only_for_open_and_read_browser() {
+        let browser_tools = [
+            ("pandacode_open_browser", json!({"url":"https://example.test/"})),
+            ("pandacode_read_browser", json!({})),
+            ("pandacode_browser_click", json!({"selector":"#ok"})),
+            ("pandacode_browser_type", json!({"selector":"#name","text":"hi"})),
+        ];
+        let host = ToolHost {
+            tools: browser_tools
+                .iter()
+                .map(|(name, _)| json!({"type":"function","name":name,"description":"browser","inputSchema":{"type":"object"}}))
+                .collect(),
+            approval_tools: browser_tools.iter().map(|(name, _)| (*name).into()).collect(),
+            handler: Arc::new(|_, args| Box::pin(async move { Ok(args) })),
+        };
+        let server = Server::start_for_provider("codex", host.clone(), "task".into(), Arc::new(|_| {}), "auto").await.unwrap().unwrap();
+        assert_eq!(server.current().provider, "codex");
+        server.rebind(host.clone(), "task".into(), Arc::new(|_| {}), "auto").unwrap();
+        assert_eq!(server.current().provider, "codex");
+        let claude_server = Server::start_with_approvals(host.clone(), "task".into(), Arc::new(|_| {}), "review").await.unwrap();
+        assert_eq!(claude_server.current().provider, "claude");
+        claude_server.rebind(host.clone(), "task".into(), Arc::new(|_| {}), "review").unwrap();
+        assert_eq!(claude_server.current().provider, "claude");
+
+        for (provider, mode, expect_skip_open_read, expect_all_allow, expect_plan_deny) in [
+            ("claude", "review", true, false, false),
+            ("glm", "review", true, false, false),
+            ("mimo", "review", true, false, false),
+            ("alibaba", "review", true, false, false),
+            ("codex", "auto", true, false, false),
+            ("claude", "ask", false, false, false),
+            ("claude", "auto", false, false, false),
+            ("codex", "ask", false, false, false),
+            ("codex", "review", false, false, false),
+            ("kimi", "auto", false, false, false),
+            ("claude", "plan", false, false, true),
+            ("codex", "plan", false, false, true),
+            ("claude", "full", true, true, false),
+            ("codex", "full", true, true, false),
+        ] {
+            for (tool, args) in &browser_tools {
+                let is_open_read = matches!(*tool, "pandacode_open_browser" | "pandacode_read_browser");
+                let weak_ctx: Arc<Mutex<Option<std::sync::Weak<Context>>>> = Arc::new(Mutex::new(None));
+                let approvals_seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let sink_ctx = weak_ctx.clone();
+                let sink_seen = approvals_seen.clone();
+                let context = Arc::new(
+                    Context::new(
+                        "a".into(),
+                        "b".into(),
+                        host.clone(),
+                        "task".into(),
+                        Arc::new(move |event| {
+                            if event.kind == "approval" {
+                                sink_seen.fetch_add(1, Ordering::SeqCst);
+                                let id = event.request_id.unwrap();
+                                if let Some(ctx) = sink_ctx.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) {
+                                    if let Some(tx) = ctx.approvals.lock().unwrap().remove(&id) {
+                                        let _ = tx.send(false);
+                                    }
+                                }
+                            }
+                        }),
+                        mode,
+                        false,
+                    )
+                    .with_provider(provider),
+                );
+                *weak_ctx.lock().unwrap() = Some(Arc::downgrade(&context));
+                let result = context.authorize_with(tool, args, |_, _, _| host_tools::PlanDesignToolPolicy::Deny).await;
+                let expected_allow = expect_all_allow || (expect_skip_open_read && is_open_read);
+                if expected_allow {
+                    assert!(result.is_ok(), "{provider} {mode} {tool} should allow: {result:?}");
+                    assert_eq!(approvals_seen.load(Ordering::SeqCst), 0, "{provider} {mode} {tool} should not prompt");
+                } else if expect_plan_deny {
+                    assert!(result.is_err(), "{provider} {mode} {tool} should deny in plan");
+                    assert_eq!(approvals_seen.load(Ordering::SeqCst), 0, "{provider} {mode} {tool} should not prompt in plan");
+                } else {
+                    assert!(result.is_err(), "{provider} {mode} {tool} should wait for approval");
+                    assert_eq!(approvals_seen.load(Ordering::SeqCst), 1, "{provider} {mode} {tool} should prompt once");
+                }
+            }
         }
     }
 }
