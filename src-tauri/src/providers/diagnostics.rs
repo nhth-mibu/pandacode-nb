@@ -1,5 +1,22 @@
 //! Keep the cause of a failed startup visible after noisy runtime warnings.
 
+fn has_credential_assignment(lower: &str, name: &str) -> bool {
+    let mut rest = lower;
+    while let Some(pos) = rest.find(name) {
+        let after = &rest[pos + name.len()..];
+        let trimmed = after
+            .trim_start_matches(|ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            .trim_start_matches(|ch: char| {
+                matches!(ch, ' ' | '\t' | '"' | '\'' | '`' | ']' | ')')
+            });
+        if trimmed.starts_with('=') || trimmed.starts_with(':') {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 fn clean(text: &str) -> String {
     let mut clean = String::new();
     let mut escape = false;
@@ -31,7 +48,7 @@ fn clean(text: &str) -> String {
                     "auth_token",
                 ]
                 .iter()
-                .any(|name| lower.contains(name) && (lower.contains('=') || lower.contains(':')))
+                .any(|name| has_credential_assignment(&lower, name))
             {
                 "[Credential detail omitted]"
             } else {
@@ -231,8 +248,19 @@ mod tests {
 
     #[test]
     fn diagnostic_credentials_are_not_sent_to_the_ui() {
-        let result = failure("Authentication failed", "Authorization: Bearer fixture-secret\napi_key=fixture-key\nrefresh_token: fixture-refresh\nError: credentials expired");
+        let result = failure(
+            "Authentication failed",
+            "Authorization: Bearer fixture-secret\napi_key=fixture-key\nrefresh_token: fixture-refresh\n{\"access_token\": \"fixture-json\"}\nCLAUDE_CODE_OAUTH_TOKEN=fixture-oauth\nMY_API_KEY_2=fixture-suffixed\nheaders[\"authorization\"]: fixture-header\nError: credentials expired",
+        );
         assert!(!result.contains("fixture-"));
         assert!(result.contains("credentials expired"));
+    }
+
+    #[test]
+    fn error_messages_mentioning_credential_env_names_are_preserved() {
+        let claude_time_limit = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs";
+        assert_eq!(failure(claude_time_limit, ""), claude_time_limit);
+        let env_hint = "Error: set ANTHROPIC_API_KEY in your environment";
+        assert_eq!(failure(env_hint, ""), env_hint);
     }
 }

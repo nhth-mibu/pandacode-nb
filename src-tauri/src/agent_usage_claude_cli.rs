@@ -45,7 +45,16 @@ const NEW_OPTIONS: [&str; 4] = ["--safe-mode", "--no-session-persistence", "--to
 const UNAVAILABLE: &str = "/usage isn't available";
 /// …a login it refused (an auth phrase: "/login" alone, a hint Claude Code
 /// prints in many messages, is not one)…
-const SIGN_IN: [&str; 6] = ["not logged in", "token expired", "token has expired", "unauthorized", "invalid_grant", "401 "];
+const SIGN_IN: [&str; 8] = [
+    "not logged in",
+    "token expired",
+    "token has expired",
+    "unauthorized",
+    "invalid_grant",
+    "401 ",
+    "failed to authenticate",
+    "sign in again",
+];
 /// …and a subscription login whose own usage request failed: the header
 /// alone ("You are currently using your subscription…", maybe an overages
 /// line), no usage lines. Only a cost summary without it is not a subscription.

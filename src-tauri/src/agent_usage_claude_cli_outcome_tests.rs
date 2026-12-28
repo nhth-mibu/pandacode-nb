@@ -44,7 +44,7 @@ fn result_with(fields: Value) -> Vec<u8> {
 #[test]
 fn a_run_is_classified_only_by_its_result_text_and_stderr() {
     let header = "You are currently using your subscription to power your Claude Code usage";
-    let cases: [(Option<i32>, Vec<u8>, &str, &str); 18] = [
+    let cases: [(Option<i32>, Vec<u8>, &str, &str); 19] = [
         (Some(1), Vec::new(), "error: unknown option '--safe-mode'", "outdated"),
         (Some(1), Vec::new(), "error: unknown option '--no-session-persistence'", "outdated"),
         (Some(1), Vec::new(), "error: unknown option '--max-turns'", "outdated"),
@@ -58,6 +58,7 @@ fn a_run_is_classified_only_by_its_result_text_and_stderr() {
         (Some(1), result_with(json!({"is_error": true, "result": "Not logged in · Please run /login"})), "", "sign in"),
         (Some(1), Vec::new(), "API Error: 401 {\"type\":\"authentication_error\"}", "sign in"),
         (Some(1), result_with(json!({"is_error": true, "result": "OAuth token has expired"})), "", "sign in"),
+        (Some(1), result_with(json!({"is_error": true, "result": "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"})), "", "sign in"),
         // Ids and timings are never read: a session id holding "401" means nothing.
         (Some(1), result_with(json!({"is_error": true, "session_id": "4012-login-401 ", "duration_ms": 401, "result": "fetch failed"})), "", "failed"),
         (Some(0), b"not json".to_vec(), "", "failed"),
